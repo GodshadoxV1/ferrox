@@ -138,7 +138,19 @@ pub fn wipe(dir: &Path, history: bool, data: bool) {
     let chromium = dir.join("Chromium/Default");
     if history {
         gone.extend(["historique.json", "telechargements.json", "temps.json", "protections.json"].map(|n| dir.join(n)));
-        gone.extend(["History", "History-journal", "Visited Links", "Favicons", "Favicons-journal", "Top Sites", "Top Sites-journal", "Sessions"].map(|n| chromium.join(n)));
+        gone.extend(
+            [
+                "History",
+                "History-journal",
+                "Visited Links",
+                "Favicons",
+                "Favicons-journal",
+                "Top Sites",
+                "Top Sites-journal",
+                "Sessions",
+            ]
+            .map(|n| chromium.join(n)),
+        );
         let session = dir.join("session.json");
         if let Some(mut kept) = fs::read(&session).ok().and_then(|d| serde_json::from_slice::<Session>(&d).ok())
             && !kept.closed.is_empty()
@@ -149,13 +161,28 @@ pub fn wipe(dir: &Path, history: bool, data: bool) {
     }
     if data {
         gone.extend(
-            ["Cookies", "Cookies-journal", "Network", "Cache", "Code Cache", "GPUCache", "Local Storage", "Session Storage",
-             "Service Worker", "WebStorage", "File System", "blob_storage", "Shared Dictionary"]
+            [
+                "Cookies",
+                "Cookies-journal",
+                "Network",
+                "Cache",
+                "Code Cache",
+                "GPUCache",
+                "Local Storage",
+                "Session Storage",
+                "Service Worker",
+                "WebStorage",
+                "File System",
+                "blob_storage",
+                "Shared Dictionary",
+            ]
             .map(|n| chromium.join(n)),
         );
         // Les extensions rangent aussi leurs réglages ici.
         let stored = fs::read_dir(chromium.join("IndexedDB")).into_iter().flatten().flatten();
-        gone.extend(stored.filter(|e| !e.file_name().to_string_lossy().starts_with("chrome-extension")).map(|e| e.path()));
+        gone.extend(
+            stored.filter(|e| !e.file_name().to_string_lossy().starts_with("chrome-extension")).map(|e| e.path()),
+        );
     }
     for path in gone {
         // Sous Windows, un processus de Chromium peut garder le fichier ouvert encore un instant.
@@ -209,7 +236,10 @@ mod tests {
 
     #[test]
     fn trackers_are_blocked_only_on_other_sites() {
-        assert_eq!(tracker("https://stats.g.doubleclick.net/x", "https://journal.fr/").as_deref(), Some("doubleclick.net"));
+        assert_eq!(
+            tracker("https://stats.g.doubleclick.net/x", "https://journal.fr/").as_deref(),
+            Some("doubleclick.net")
+        );
         for (url, page) in [
             ("https://www.hotjar.com/app.js", "https://hotjar.com/"),
             ("https://notdoubleclick.net/", "https://journal.fr/"),

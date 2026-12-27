@@ -154,7 +154,14 @@ fn page(name: &str) -> Answer {
     let nonce = random();
     let dressed = if name == "newtab" { homes::dressed(&config) } else { Cow::Borrowed(&*config) };
     let css = view::css(&dressed, name != "settings");
-    match view::shell(name, &css, &view::classes(&config, name), &TOKEN, &nonce) {
+    match view::shell(
+        name,
+        &css,
+        &view::classes(&config, name),
+        &TOKEN,
+        &nonce,
+        if config.language == "en" { "en" } else { "fr" },
+    ) {
         Some(html) => {
             let policy = format!(
                 "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src ferrox:; \

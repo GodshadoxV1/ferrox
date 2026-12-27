@@ -43,7 +43,8 @@ fn warning_for(major: u32, now: u64) -> Option<String> {
 }
 
 /// Page publique de Google qui donne la version stable de Chrome. Interrogée sur demande seulement.
-pub const LATEST: &str = "https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions?pageSize=1";
+pub const LATEST: &str =
+    "https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions?pageSize=1";
 
 /// Compare la réponse de [`LATEST`] au moteur embarqué.
 pub fn compare(answer: &[u8]) -> String {
@@ -56,7 +57,9 @@ pub fn compare(answer: &[u8]) -> String {
         0 => format!("À jour : Chrome en est à la version {latest}."),
         // CEF publie une version majeure sur deux, quelques semaines après Chrome.
         1..=2 => format!("Chrome en est à la version {latest}. L’écart est normal : CEF suit avec quelques semaines."),
-        gap => format!("En retard de {gap} versions sur Chrome ({latest}). Installez une version plus récente de Ferrox."),
+        gap => {
+            format!("En retard de {gap} versions sur Chrome ({latest}). Installez une version plus récente de Ferrox.")
+        }
     }
 }
 

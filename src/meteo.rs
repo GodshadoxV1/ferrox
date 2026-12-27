@@ -24,7 +24,11 @@ pub struct Day {
 }
 
 pub fn city_url(city: &str) -> String {
-    format!("https://geocoding-api.open-meteo.com/v1/search?count=1&language=fr&format=json&name={}", encode(city))
+    format!(
+        "https://geocoding-api.open-meteo.com/v1/search?count=1&language={}&format=json&name={}",
+        if crate::langue::english() { "en" } else { "fr" },
+        encode(city)
+    )
 }
 
 /// Réponse de la recherche de ville : son nom et l'adresse du relevé.

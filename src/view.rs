@@ -4,7 +4,9 @@
 use crate::{
     ext::Extension,
     focus::Phase,
-    keys, modules,
+    keys,
+    langue::tr,
+    modules,
     nav::{self, Suggestion},
     profiles::Profile,
     shield::{self, Counts},
@@ -92,9 +94,13 @@ pub fn icon(name: &str) -> String {
         "clavier" => "M2 4.500h12v7H2zM4.500 7v.1M7 7v.1M9.500 7v.1M12 7v.1M5 9.500h6",
         "archive" => "M2.500 3h11v3h-11zM3.500 6v7h9V6M6.500 8.500h3",
         "info" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 7.500v3.500M8 5v.1",
-        "oeil" => "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
+        "oeil" => {
+            "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4"
+        }
         "batterie" => "M2.500 5h9.500v6H2.500ZM14 7v2",
-        "profil" => "M8 2.500a2.750 2.750 0 1 0 0 5.500 2.750 2.750 0 0 0 0-5.500M3 13.500c.4-2.700 2.400-4 5-4s4.600 1.300 5 4",
+        "profil" => {
+            "M8 2.500a2.750 2.750 0 1 0 0 5.500 2.750 2.750 0 0 0 0-5.500M3 13.500c.4-2.700 2.400-4 5-4s4.600 1.300 5 4"
+        }
         "panneau" => "M2.500 3.500h11v9h-11zM9.500 3.500v9",
         "note-page" => "M4 2.500h8v11H4zM6 5.500h4M6 8h4M6 10.500h2",
         "poubelle" => "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500M7 7v3.500M9 7v3.500",
@@ -105,9 +111,13 @@ pub fn icon(name: &str) -> String {
         "muet" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6.500l3 3M14 6.500l-3 3",
         "son" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M12.500 4a5.500 5.500 0 0 1 0 8",
         "tab" => "M2.500 4.500h11v8h-11zM2.500 7h11M7 4.500V7",
-        "sablier" => "M4.500 2.500h7M4.500 13.500h7M5.500 2.500c0 3 5 3.500 5 5.500s-5 2.500-5 5.500M10.500 2.500c0 3-5 3.500-5 5.500s5 2.500 5 5.500",
+        "sablier" => {
+            "M4.500 2.500h7M4.500 13.500h7M5.500 2.500c0 3 5 3.500 5 5.500s-5 2.500-5 5.500M10.500 2.500c0 3-5 3.500-5 5.500s5 2.500 5 5.500"
+        }
         "feuille" => "M3 13c0-7 4-10 10.500-10C13.500 9.500 10.500 13 6 12M3 13.500 9 7",
-        "manette" => "M4.500 5h7a3 3 0 0 1 3 3.500c0 2-.6 3.500-1.800 3.500-1 0-1.500-1.500-2.200-1.500h-5c-.7 0-1.200 1.500-2.200 1.500-1.200 0-1.800-1.500-1.800-3.500a3 3 0 0 1 3-3.500M5 7v2.500M3.700 8.200h2.600M10.800 7.500v.1M11.800 9v.1",
+        "manette" => {
+            "M4.500 5h7a3 3 0 0 1 3 3.500c0 2-.6 3.500-1.800 3.500-1 0-1.500-1.500-2.200-1.500h-5c-.7 0-1.200 1.500-2.200 1.500-1.200 0-1.800-1.500-1.800-3.500a3 3 0 0 1 3-3.500M5 7v2.500M3.700 8.200h2.600M10.800 7.500v.1M11.800 9v.1"
+        }
         "commande" => "m4 4.500 3.500 3.500L4 11.500M8.500 12h4",
         "soleil" => {
             "M8 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6M8 1.500v1M8 13.500v1M1.500 8h1M13.500 8h1M3.400 3.400l.7.7M11.900 11.900l.7.7M3.400 12.600l.7-.7M11.900 4.100l.7-.7"
@@ -229,7 +239,7 @@ pub const PAGES: [(&str, &str); 12] = [
 ];
 
 /// Document complet d'une vue ; son contenu arrive ensuite, poussé par l'application.
-pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str) -> Option<String> {
+pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str, language: &str) -> Option<String> {
     let body = match view {
         "haut" => concat!(
             r#"<div id="rangee" class="rangee"></div><div class="barre"><div id="nav" class="groupe"></div>"#,
@@ -261,9 +271,10 @@ pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str) -> 
         _ => "",
     };
     Some(format!(
-        r#"<!doctype html><html lang="fr" class="{classes}" data-vue="{view}" data-jeton="{token}"><head><meta charset="utf-8"><title>{title}</title><style>{}{}</style><style id="theme">{css}</style></head><body>{body}<script nonce="{nonce}">{}{extra}</script></body></html>"#,
+        r#"<!doctype html><html lang="{language}" class="{classes}" data-vue="{view}" data-jeton="{token}"><head><meta charset="utf-8"><title>{title}</title><style>{}{}</style><style id="theme">{css}</style></head><body>{body}<script nonce="{nonce}">{}{}{extra}</script></body></html>"#,
         concat!(include_str!("../assets/style.css"), include_str!("../assets/accueil.css")),
         include_str!("../assets/modules.css"),
+        crate::langue::script(language),
         include_str!("../assets/pont.js"),
     ))
 }
@@ -294,7 +305,7 @@ impl TabInfo {
     pub fn label(&self) -> &str {
         match (self.title.is_empty(), nav::short(&self.url)) {
             (false, _) => &self.title,
-            (true, "") => "Nouvel onglet",
+            (true, "") => tr("Nouvel onglet"),
             (true, url) => url,
         }
     }
@@ -320,9 +331,13 @@ fn tab(t: &TabInfo, active: u32, color: &str) -> String {
         format!(r#"<span class="fav">{}{image}</span>"#, if t.icon.is_empty() { icon("url") } else { String::new() })
     };
     let mut class = String::new();
-    for (on, name) in
-        [(t.id == active, " actif"), (t.asleep, " dort"), (t.brief, " bref"), (t.pinned, " epingle"), (!color.is_empty(), " groupe-de")]
-    {
+    for (on, name) in [
+        (t.id == active, " actif"),
+        (t.asleep, " dort"),
+        (t.brief, " bref"),
+        (t.pinned, " epingle"),
+        (!color.is_empty(), " groupe-de"),
+    ] {
         if on {
             class += name;
         }
@@ -670,7 +685,14 @@ pub fn site_menu(t: &TabInfo, config: &Config, blocked: &Counts) -> Menu {
         menu.height += 26;
     };
     text(format!("<b>{}</b>", esc(site)));
-    text(if t.url.starts_with("https://") { "Connexion chiffrée." } else { "Connexion non chiffrée : tout peut être lu en chemin." }.into());
+    text(
+        if t.url.starts_with("https://") {
+            "Connexion chiffrée."
+        } else {
+            "Connexion non chiffrée : tout peut être lu en chemin."
+        }
+        .into(),
+    );
     let total: u32 = blocked.values().sum();
     text(match (config.block_trackers, rule.free, total) {
         (false, ..) => "Le blocage des traqueurs est coupé.".into(),
@@ -692,11 +714,16 @@ pub fn site_menu(t: &TabInfo, config: &Config, blocked: &Counts) -> Menu {
         menu.row("site-regle", "bouclier", label, r#"data-v="libre""#, "");
     }
     if !t.private {
-        let (label, image) = if rule.mute { ("Rendre le son à ce site", "son") } else { ("Toujours muet sur ce site", "muet") };
+        let (label, image) =
+            if rule.mute { ("Rendre le son à ce site", "son") } else { ("Toujours muet sur ce site", "muet") };
         menu.row("site-regle", image, label, r#"data-v="muet""#, "");
         let label = if rule.awake { "Permettre sa mise en veille" } else { "Ne jamais le mettre en veille" };
         menu.row("site-regle", "lune", label, r#"data-v="eveil""#, "");
-        let label = if rule.folder.is_empty() { "Dossier de ses téléchargements…" } else { "Ne plus ranger ses fichiers à part" };
+        let label = if rule.folder.is_empty() {
+            "Dossier de ses téléchargements…"
+        } else {
+            "Ne plus ranger ses fichiers à part"
+        };
         menu.row("site-dossier", "down", label, "", "");
         let origins = ["https://", "https://www.", "http://", "http://www."].map(|p| format!("{p}{site}"));
         for (origin, answers) in origins.iter().filter_map(|o| Some((o, config.sites.get(o)?))) {
@@ -902,8 +929,16 @@ pub fn player_menu(players: &[Player]) -> Menu {
     let clock = |t: f64| format!("{}:{:02}", t as u64 / 60, t as u64 % 60);
     for player in players {
         let id = format!(r#"data-id="{}""#, player.id);
-        let label = if player.artist.is_empty() { player.title.clone() } else { format!("{}, {}", player.title, player.artist) };
-        let time = if player.total > 0.0 { format!("{} / {}", clock(player.time), clock(player.total)) } else { String::new() };
+        let label = if player.artist.is_empty() {
+            player.title.clone()
+        } else {
+            format!("{}, {}", player.title, player.artist)
+        };
+        let time = if player.total > 0.0 {
+            format!("{} / {}", clock(player.time), clock(player.total))
+        } else {
+            String::new()
+        };
         menu.row("lecteur-jouer", if player.playing { "pause" } else { "play" }, &label, &id, &time);
         if player.video {
             menu.row("lecteur-image", "max", "Petite fenêtre au-dessus des autres", &id, "");
@@ -1039,7 +1074,9 @@ pub fn history(store: &Store) -> String {
     }
     if !closed.is_empty() {
         let count = store.session.closed.len();
-        closed = format!(r#"<details class="fermes" id="fermes"><summary>Onglets fermés · {count}</summary><div class="liste">{closed}</div></details>"#);
+        closed = format!(
+            r#"<details class="fermes" id="fermes"><summary>Onglets fermés · {count}</summary><div class="liste">{closed}</div></details>"#
+        );
     }
     let mut kept = String::new();
     for k in store.session.kept.iter().rev() {
@@ -1053,7 +1090,9 @@ pub fn history(store: &Store) -> String {
     }
     if !kept.is_empty() {
         let count = store.session.kept.len();
-        kept = format!(r#"<details class="fermes" id="sessions"><summary>Sessions enregistrées · {count}</summary>{kept}</details>"#);
+        kept = format!(
+            r#"<details class="fermes" id="sessions"><summary>Sessions enregistrées · {count}</summary>{kept}</details>"#
+        );
     }
     format!(
         r#"{}{kept}{closed}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
@@ -1109,7 +1148,6 @@ pub fn size(bytes: i64) -> String {
     .replace('.', ",")
 }
 
-
 /// Page servie à la place d'un site fermé pendant une séance de travail.
 pub fn focus_page(url: &str, left: u64) -> String {
     format!(
@@ -1130,7 +1168,16 @@ mod tests {
 
     fn evil_extension() -> Extension {
         let evil = || EVIL.to_owned();
-        Extension { dir: evil(), id: evil(), name: evil(), version: evil(), about: evil(), wants: vec![evil()], popup: evil(), options: evil() }
+        Extension {
+            dir: evil(),
+            id: evil(),
+            name: evil(),
+            version: evil(),
+            about: evil(),
+            wants: vec![evil()],
+            popup: evil(),
+            options: evil(),
+        }
     }
 
     #[test]
@@ -1143,7 +1190,8 @@ mod tests {
         store.config.shortcuts = vec![Link { url: EVIL.into(), title: EVIL.into(), folder: String::new() }];
         store.config.font = "x;}</style>".into();
         let download = Download { id: 1, path: EVIL.into(), error: EVIL.into(), ..Download::default() };
-        let old = crate::store::Fetched { url: EVIL.into(), path: EVIL.into(), error: EVIL.into(), ..Default::default() };
+        let old =
+            crate::store::Fetched { url: EVIL.into(), path: EVIL.into(), error: EVIL.into(), ..Default::default() };
         store.session.closed.push(crate::store::Closed { url: EVIL.into(), title: EVIL.into(), ..Default::default() });
         let group = Group { id: 1, name: EVIL.into(), color: EVIL.into(), folded: false };
         let space = Space { id: 1, name: EVIL.into() };
@@ -1171,14 +1219,22 @@ mod tests {
         store.focus.notes = EVIL.into();
         store.focus.add_event("2026-01-01", EVIL);
         store.time.entry(0).or_default().insert(EVIL.into(), 3);
-        let feed = crate::rss::Feed { title: EVIL.into(), items: vec![(EVIL.into(), EVIL.into())], error: String::new() };
+        let feed =
+            crate::rss::Feed { title: EVIL.into(), items: vec![(EVIL.into(), EVIL.into())], error: String::new() };
         let live = crate::widgets::Live {
             feeds: [(EVIL.to_owned(), feed)].into(),
             downloads: vec![(EVIL.into(), 3)],
             ..Default::default()
         };
         let tab = TabInfo { group: 1, ..tab };
-        let facts = crate::settings::Facts { editing: "+".into(), engine: EVIL.into(), profiles: vec![Profile { id: 1, name: EVIL.into(), open: false }], profile_said: EVIL.into(), list_said: EVIL.into(), ..Default::default() };
+        let facts = crate::settings::Facts {
+            editing: "+".into(),
+            engine: EVIL.into(),
+            profiles: vec![Profile { id: 1, name: EVIL.into(), open: false }],
+            profile_said: EVIL.into(),
+            list_said: EVIL.into(),
+            ..Default::default()
+        };
         let html = [
             tab_row(&store.config, &[&tab], 1, from_ref(&group), from_ref(&space), 1),
             tab_column(&[&tab], 1, from_ref(&group), from_ref(&space), 1),
@@ -1188,7 +1244,10 @@ mod tests {
             login_menu(&[login]),
             bookmarks_bar(&store.config, &store.bookmarks),
             suggestions(&nav::suggest(&store, EVIL, from_ref(&tab), &[(1, EVIL.into())]), None),
-            suggestions(&nav::suggest(&store, &format!("> {}", &EVIL[1..4]), from_ref(&tab), &[(1, EVIL.into())]), None),
+            suggestions(
+                &nav::suggest(&store, &format!("> {}", &EVIL[1..4]), from_ref(&tab), &[(1, EVIL.into())]),
+                None,
+            ),
             engine_band(EVIL),
             site_menu(
                 &TabInfo { url: format!("https://{EVIL}"), ..TabInfo::default() },
@@ -1232,6 +1291,6 @@ mod tests {
 
     #[test]
     fn unknown_page_has_no_shell() {
-        assert!(shell("settings", "", "", "", "").is_some() && shell("autre", "", "", "", "").is_none());
+        assert!(shell("settings", "", "", "", "", "fr").is_some() && shell("autre", "", "", "", "", "fr").is_none());
     }
 }

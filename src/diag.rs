@@ -110,12 +110,17 @@ pub fn page(store: &Store, facts: &Facts) -> String {
     let asleep = facts.tabs.iter().filter(|t| t.asleep).count();
     let running: Vec<&Download> = facts.downloads.iter().filter(|d| d.active()).collect();
     let speed: i64 = running.iter().map(|d| d.speed).sum();
-    let worked: u32 = store.focus.log.iter().filter(|e| e.end > crate::store::now().saturating_sub(86_400)).map(|e| e.minutes).sum();
+    let worked: u32 =
+        store.focus.log.iter().filter(|e| e.end > crate::store::now().saturating_sub(86_400)).map(|e| e.minutes).sum();
     let left = store.focus.tasks.iter().filter(|t| t.done == 0).count();
     let unknown = || "…".to_owned();
     out += r#"<div class="chiffres">"#;
     for (name, value, note) in [
-        ("Mémoire", if memory(list) == 0 { unknown() } else { size(memory(list)) }, format!("{} processus", list.len())),
+        (
+            "Mémoire",
+            if memory(list) == 0 { unknown() } else { size(memory(list)) },
+            format!("{} processus", list.len()),
+        ),
         (
             "Processeur",
             if memory(list) == 0 { unknown() } else { format!("{:.0} %", cpu(list)) },
@@ -199,12 +204,17 @@ mod tests {
             TabInfo { id: 1, title: "Secret".into(), private: true, ..TabInfo::default() },
             TabInfo { id: 2, title: "<b>x</b>".into(), asleep: true, ..TabInfo::default() },
         ];
-        let process = |id, memory| Process { name: "Onglet : Secret".into(), kind: "Page", cpu: 1.4, memory, tab: Some(id) };
+        let process =
+            |id, memory| Process { name: "Onglet : Secret".into(), kind: "Page", cpu: 1.4, memory, tab: Some(id) };
         let processes = [process(1, 2_000_000), process(2, -1)];
         let tabs: Vec<&TabInfo> = tabs.iter().collect();
-        let html =
-            page(&store, &Facts { processes: &processes, tabs: &tabs, downloads: &[], cache: None, blocked: 0, day: 3 });
+        let html = page(
+            &store,
+            &Facts { processes: &processes, tabs: &tabs, downloads: &[], cache: None, blocked: 0, day: 3 },
+        );
         assert!(!html.contains("Secret") && !html.contains("<b>x") && html.contains("Onglet privé"));
-        assert!(html.contains("1 en veille") && html.contains("1 h 30") && html.contains("2 Mo") || html.contains("2,0 Mo"));
+        assert!(
+            html.contains("1 en veille") && html.contains("1 h 30") && html.contains("2 Mo") || html.contains("2,0 Mo")
+        );
     }
 }

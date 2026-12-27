@@ -1,0 +1,990 @@
+Pluie|Rain
+Orage|Thunderstorm
+Vagues|Waves
+Rivière|River
+Vent|Wind
+Feu de bois|Campfire
+Forêt|Forest
+Café|Coffee shop
+Nuit d’été|Summer night
+Ventilateur|Fan
+Bruit brun|Brown noise
+Bruit blanc|White noise
+Sous-bois|Undergrowth
+Terrasse|Terrace
+Soir de pluie|Rainy evening
+Bord de mer|Seaside
+Bivouac|Camp
+Concentration|Focus
+Volume général|Main volume
+Ambiance|Soundscape
+Mettre en pause|Pause
+Lire|Play
+Volume : {}|Volume: {}
+Retirer {}|Remove {}
+Supprimer {}|Delete {}
+Sans arrêt|No limit
+Arrêt automatique|Sleep timer
+Enregistrer ce mélange|Save this mix
+Nom du mélange, puis Entrée|Mix name, then Enter
+Arrêt après|Stop after
+Vos fichiers…|Your files…
+Vos fichiers|Your files
+la page s’est arrêtée de façon inattendue|the page stopped unexpectedly
+Aucun résultat|No results
+{} résultat|{} result
+{} résultats|{} results
+écran|screen
+Page indisponible|Page unavailable
+Remplir avec un mot de passe enregistré|Fill in a saved password
+{} onglets mis en veille.|{} tabs put to sleep.
+Suppression…|Deleting…
+Création…|Creating…
+Copie|Copy
+Nouveau profil|New profile
+Le bloc-notes est plein : 20 000 caractères.|The notepad is full: 20,000 characters.
+Aucune page à enregistrer dans cet espace.|No page to save in this space.
+{} onglets enregistrés dans l’historique.|{} tabs saved. Find them under History.
+Dossier pour ce site|Folder for this site
+Confirmer : tout effacer et se déconnecter des sites|Confirm: clear everything and sign out of sites
+Vérification…|Checking…
+Apparence importée.|Look imported.
+Texte non reconnu : il faut un nom et cinq couleurs au format #rrggbb.|Text not recognised: it needs a name and five colours written as #rrggbb.
+Aucun onglet inactif depuis un jour.|No tab has been idle for a day.
+Aucun onglet en double.|No duplicate tabs.
+{} onglets fermés.|{} tabs closed.
+Annuler|Undo
+Cette page n’a pas pu être capturée.|This page could not be captured.
+Seule une adresse https est acceptée : une liste modifiée en chemin bloquerait n’importe quoi.|Only an https address is accepted: a list altered on the way could block anything.
+Lecture de la liste…|Reading the list…
+{} domaines bloqués en plus.|{} more domains blocked.
+Aucun domaine trouvé à cette adresse. La liste précédente reste en place.|No domain found at this address. The previous list stays in place.
+Formulaire incomplet.|Incomplete form.
+Il manque le nom.|The name is missing.
+Le mot-clé s’écrit sans espace.|A keyword cannot contain a space.
+Ce mot-clé sert déjà à un autre moteur.|Another engine already uses this keyword.
+Dossier des téléchargements|Downloads folder
+Fichier à importer|File to import
+Fichier choisi|Chosen file
+Lecture du profil…|Reading the profile…
+Profil introuvable.|Profile not found.
+Enregistrer la sauvegarde|Save the backup
+Sauvegarde de Ferrox|Ferrox backup
+Restauration en cours…|Restoring…
+Adresse du site non reconnue.|Site address not recognised.
+Il manque le mot de passe.|The password is missing.
+Extension (.zip ou .crx)|Extension (.zip or .crx)
+Dossier de l’extension|Extension folder
+Données de {} effacées.|Data for {} cleared.
+Lecture du fichier…|Reading the file…
+Sauvegarde en cours…|Backing up…
+Sauvegarde enregistrée : {}, {}.|Backup saved: {}, {}.
+Vérification de la sauvegarde…|Checking the backup…
+Cette sauvegarde contient : {}. Elle remplacera vos données actuelles, puis Ferrox redémarrera.|This backup contains: {}. It will replace your current data, then Ferrox will restart.
+Remplacer|Replace
+Installation en cours…|Installing…
+{} est installée.|{} is installed.
+Annulé|Cancelled
+Voir|Show
+{} est téléchargé.|{} is downloaded.
+Ouvrir|Open
+Prism a pris « {} ».|Prism took “{}”.
+Dernier fichier gardé par Ferrox : {}.|Last file kept by Ferrox: {}.
+Prism n’a pas répondu : Ferrox a téléchargé lui-même.|Prism did not answer: Ferrox downloaded the file itself.
+Prism s’occupe du téléchargement. Pour le suivre ici, autorisez-le dans Prism : Réglages, « MCP & CLI ».|Prism is handling the download. To follow it here, allow it in Prism: Settings, “MCP & CLI”.
+Mon son|My sound
+Mon fond|My wallpaper
+Seules les adresses http et https sont acceptées.|Only http and https addresses are accepted.
+Pas de réponse du service météo.|No answer from the weather service.
+Espace {}|Space {}
+Archive inaccessible : {}|Archive not accessible: {}
+Archive ZIP illisible ou incomplète.|Unreadable or incomplete ZIP archive.
+{} : illisible dans l’archive.|{}: unreadable in the archive.
+{} : trop volumineux.|{}: too large.
+Lecture de l’archive : {} sur {}|Reading the archive: {} of {}
+{} : rien que Ferrox puisse reprendre.|{}: nothing Ferrox can use.
+Cette archive ne contient pas de données Chrome. Dans Google Takeout, cochez « Chrome ».|This archive has no Chrome data. In Google Takeout, tick “Chrome”.
+Archive endommagée.|Damaged archive.
+Archive refusée : un de ses chemins sort du dossier.|Archive refused: one of its paths leaves the folder.
+Installation impossible : {}|Cannot install: {}
+Archive trop volumineuse.|Archive too large.
+Sauvegarde impossible : {}|Cannot back up: {}
+Cette archive n’est pas une sauvegarde de Ferrox.|This archive is not a Ferrox backup.
+{} est abîmé dans cette sauvegarde. Rien n’a été changé.|{} is damaged in this backup. Nothing was changed.
+{} pages d’historique|{} history pages
+{} fonds d’écran|{} wallpapers
+Cette copie est introuvable.|This copy cannot be found.
+Copie de l’état actuel impossible : {}|Cannot copy the current state: {}
+Navigateur|Browser
+Affichage|Display
+Script de fond|Background script
+Système|System
+Mémoire|Memory
+Processeur|Processor
+100 % : un cœur entier|100%: one whole core
+Onglets|Tabs
+{} en veille|{} asleep
+Téléchargements|Downloads
+en cours|in progress
+sur le disque|on disk
+Traqueurs bloqués|Trackers blocked
+depuis le démarrage|since startup
+Travail|Work
+dernières 24 h|last 24 h
+Tâches|Tasks
+à faire|to do
+Temps passé aujourd’hui|Time spent today
+Processus|Processes
+Mesures de Chromium. Mettre un onglet en veille libère sa mémoire ; il se recharge quand vous y revenez.|Measured by Chromium. Putting a tab to sleep frees its memory; it reloads when you come back to it.
+Mesure en cours…|Measuring…
+Nom|Name
+Onglet privé|Private tab
+Mettre en veille|Put to sleep
+Mettre en veille : {}|Put to sleep: {}
+{} processus|{} processes
+Vidéos|Videos
+Musique|Music
+Programmes|Programs
+Autres|Other
+En cours · {}|In progress · {}
+taille inconnue|unknown size
+en pause|paused
+en attente|waiting
+Reprendre|Resume
+Interrompu|Interrupted
+Réessayer|Try again
+Retirer de la liste|Remove from the list
+Cette session seulement|This session only
+Venus d’onglets privés ou refusés par Prism : Ferrox n’en gardera aucune trace.|From private tabs or refused by Prism: Ferrox will keep no trace of them.
+Aucun téléchargement.|No downloads.
+Rechercher un fichier ou un site|Search for a file or a site
+Fichiers|Files
+Vider la liste|Clear the list
+Les fichiers restent sur le disque.|The files stay on disk.
+Genre de fichier|Kind of file
+Tout|All
+Interrompus|Interrupted
+Fichier déplacé ou supprimé ·|File moved or deleted ·
+Afficher dans le dossier|Show in folder
+Télécharger à nouveau|Download again
+Aucun fichier ne correspond.|No matching file.
+3 décembre 2026|3 December 2026
+23 septembre 2026|23 September 2026
+Chromium {} n’est plus corrigé depuis le {} : des failles connues y restent ouvertes. Évitez la banque et les sites inconnus dans ce navigateur.|Chromium {} has had no fixes since {}: known holes remain open. Avoid banking and unknown sites in this browser.
+Le moteur Chromium {} date du {}. Installez une version plus récente de Ferrox : des failles ont été corrigées depuis.|The Chromium {} engine dates from {}. Install a newer Ferrox: holes have been fixed since.
+Version actuelle de Chrome introuvable : vérifiez la connexion.|Current Chrome version not found: check your connection.
+À jour : Chrome en est à la version {}.|Up to date: Chrome is at version {}.
+Chrome en est à la version {}. L’écart est normal : CEF suit avec quelques semaines.|Chrome is at version {}. This gap is normal: CEF follows a few weeks later.
+En retard de {} versions sur Chrome ({}). Installez une version plus récente de Ferrox.|{} versions behind Chrome ({}). Install a newer Ferrox.
+C’est un thème Chrome, pas une extension. Ferrox a ses propres thèmes.|This is a Chrome theme, not an extension. Ferrox has its own themes.
+Extension trop ancienne : Chromium n’accepte plus que la version 3 du format (Manifest V3).|Extension too old: Chromium now only accepts version 3 of the format (Manifest V3).
+Ce dossier n’est pas une extension : manifest.json manque.|This folder is not an extension: manifest.json is missing.
+Le fichier manifest.json est illisible.|The manifest.json file is unreadable.
+Le fichier manifest.json est incomplet.|The manifest.json file is incomplete.
+Lire et modifier tous les sites|Read and change all sites
+Voir vos onglets et leurs adresses|See your tabs and their addresses
+Lire et modifier l’historique|Read and change your history
+Lire et modifier les favoris|Read and change your bookmarks
+Lire et modifier les cookies|Read and change cookies
+Observer le trafic des sites|Watch site traffic
+Bloquer des requêtes|Block requests
+Gérer les téléchargements|Manage downloads
+Parler à des programmes de l’ordinateur|Talk to programs on this computer
+Lire le presse-papiers|Read the clipboard
+Connaître votre position|Know your location
+Gérer les autres extensions|Manage other extensions
+Rediriger tout le trafic|Redirect all traffic
+Contrôler entièrement les pages|Fully control pages
+Exécuter du code dans les pages|Run code in pages
+Lire et modifier {}|Read and change {}
+Extension inconnue.|Unknown extension.
+Suppression impossible : {}|Cannot delete: {}
+Vidéo illisible : fichier abîmé ou format inconnu.|Unreadable video: damaged file or unknown format.
+Aucune vidéo dedans.|No video inside.
+Vidéo HEVC (H.265), non prise en charge. Convertissez-la en MP4 H.264 ou en WebM.|HEVC (H.265) video, not supported. Convert it to H.264 MP4 or WebM.
+Codec vidéo non pris en charge. Utilisez MP4 H.264 ou WebM.|Video codec not supported. Use H.264 MP4 or WebM.
+Vidéo vide.|Empty video.
+Décodage impossible : vidéo abîmée, ou variante H.264 rare (10 bits, 4:2:2, 4:4:4).|Cannot decode: damaged video, or a rare H.264 variant (10-bit, 4:2:2, 4:4:4).
+Vidéo tronquée.|Truncated video.
+Pause|Break
+Longue pause|Long break
+Minuteur|Timer
+Démarrer|Start
+Arrêter|Stop
+Commencer une pause|Start a break
+Séances avant la longue pause|Sessions before the long break
+Ajouter une tâche, puis Entrée|Add a task, then Enter
+Nouvelle tâche|New task
+{} à faire|{} to do
+Tâche des séances en cours|Task for current sessions
+Travailler sur cette tâche|Work on this task
+Supprimer la tâche|Delete the task
+Retirer les tâches faites|Clear completed tasks
+Mois précédent|Previous month
+Mois suivant|Next month
+Supprimer : {}|Delete: {}
+Ajouter une date|Add a date
+Événement|Event
+Ajouter|Add
+Temps par tâche, 7 jours|Time per task, 7 days
+Suivi|Tracking
+ce site renvoie vers une adresse non chiffrée|this site redirects to an unencrypted address
+Plus de place sur le disque|No space left on disk
+Écriture refusée dans ce dossier|Writing to this folder was refused
+Fichier bloqué par le système|File blocked by the system
+Écriture impossible sur le disque|Cannot write to disk
+Connexion perdue|Connection lost
+Fichier introuvable sur le site|File not found on the site
+Le site a refusé l’accès au fichier|The site refused access to the file
+Réponse anormale du site|Unexpected answer from the site
+Interrompu par un arrêt du navigateur|Interrupted when the browser closed
+un accès particulier|special access
+votre micro|your microphone
+votre caméra|your camera
+le son de l’ordinateur|this computer’s sound
+voir votre écran|see your screen
+votre position|your location
+envoyer des notifications|send notifications
+lire le presse-papiers|read the clipboard
+télécharger plusieurs fichiers|download several files
+les appareils de votre réseau local|devices on your local network
+les services de cet ordinateur|services on this computer
+modifier des fichiers|change files
+ses cookies sur ce site|its cookies on this site
+la liste de vos polices|the list of your fonts
+vos appareils MIDI|your MIDI devices
+capturer la souris|capture the mouse
+capturer le clavier|capture the keyboard
+Ouvrir le lien dans un nouvel onglet|Open link in new tab
+Copier l’adresse du lien|Copy link address
+Ouvrir l’image dans un nouvel onglet|Open image in new tab
+Enregistrer l’image|Save image
+Rechercher « {} »|Search for “{}”
+Inspecter|Inspect
+Personnelle|Personal
+Productivité|Productivity
+Jeux|Games
+Minimaliste|Minimalist
+Minimale|Minimal
+Multimédia|Media
+Détente|Relax
+Pages d’accueil|Home pages
+Favoris|Bookmarks
+Pages d’historique|History pages
+Moteurs de recherche|Search engines
+Mots de passe|Passwords
+Base de Firefox illisible : {}|Firefox database unreadable: {}
+Mots de passe : dans Firefox, « Mots de passe », puis « Exporter ». Importez ensuite ce fichier CSV. Les extensions de Firefox ne fonctionnent pas sur Chromium.|Passwords: in Firefox, “Passwords”, then “Export”. Then import that CSV file. Firefox extensions do not work on Chromium.
+Autres favoris|Other bookmarks
+Favoris du téléphone|Phone bookmarks
+Historique inaccessible : {}|History not accessible: {}
+Historique illisible : {}|History unreadable: {}
+Mots de passe et connexions aux sites : chiffrés pour l’autre navigateur. Exportez ses mots de passe en CSV, puis importez ce fichier.|Passwords and site sign-ins: encrypted for the other browser. Export its passwords as CSV, then import that file.
+{} lignes ignorées : applications, notes ou entrées sans mot de passe.|{} lines skipped: apps, notes or entries without a password.
+Fichier illisible : {}|Unreadable file: {}
+Fichier trop lourd.|File too large.
+Rien à importer dans ce fichier. Il faut des favoris (.html), des mots de passe (.csv), ou une archive de Google Takeout (.zip, .json).|Nothing to import in this file. It must hold bookmarks (.html), passwords (.csv), or a Google Takeout archive (.zip, .json).
+Favoris : {} ajoutés, {} déjà présents.|Bookmarks: {} added, {} already there.
+Historique : {} pages ajoutées, {} déjà présentes ou trop anciennes.|History: {} pages added, {} already there or too old.
+Moteurs de recherche : {} ajoutés.|Search engines: {} added.
+Mots de passe : {} ajoutés, {} mis à jour. Supprimez maintenant le fichier CSV : il est en clair.|Passwords: {} added, {} updated. Delete the CSV file now: it is not encrypted.
+Mots de passe : rien n’a été repris. {}|Passwords: nothing was imported. {}
+Extension {} : installée, active au prochain démarrage.|Extension {}: installed, active at next startup.
+Extension {} : {}|Extension {}: {}
+Nouvel onglet|New tab
+Nouvel onglet privé|New private tab
+Rouvrir l’onglet fermé|Reopen closed tab
+Fermer l’onglet|Close tab
+Onglet suivant|Next tab
+Onglet précédent|Previous tab
+Dupliquer l’onglet|Duplicate tab
+Épingler ou détacher l’onglet|Pin or unpin tab
+Couper ou rendre le son|Mute or unmute
+Onglets en haut ou sur le côté|Tabs on top or on the side
+Barre d’adresse|Address bar
+Commandes|Commands
+Recharger|Reload
+Recharger sans le cache|Reload without cache
+Page d’accueil|Home page
+Ajouter aux favoris|Add bookmark
+Rechercher dans la page|Find in page
+Imprimer|Print
+Capturer ce qui est affiché|Capture what is shown
+Capturer toute la page|Capture the whole page
+Code source|Page source
+Outils de développement|Developer tools
+Plein écran|Full screen
+Agrandir la page|Zoom in
+Réduire la page|Zoom out
+Taille réelle|Actual size
+Historique|History
+Tableau de bord|Dashboard
+Réglages|Settings
+Clair ou sombre|Light or dark
+Page d’accueil suivante|Next home page
+Fond d’écran précédent|Previous wallpaper
+Fond d’écran suivant|Next wallpaper
+Lire ou arrêter l’ambiance|Play or stop the soundscape
+Quitter|Quit
+Réponse illisible.|Unreadable answer.
+Ville introuvable.|City not found.
+Service saturé, réessayez plus tard.|Service busy, try again later.
+Ciel clair|Clear sky
+Quelques nuages|A few clouds
+Couvert|Overcast
+Brouillard|Fog
+Bruine|Drizzle
+Neige|Snow
+Averses|Showers
+Temps inconnu|Unknown weather
+Terre cuite sur brun chaud, cartes et pastilles.|Terracotta on warm brown, cards and pills.
+Verre translucide, reflets et halos colorés.|Translucent glass, reflections and coloured glows.
+Noir profond, traits fins, onglets sur le côté.|Deep black, thin lines, tabs on the side.
+Page blanche, gris doux, rien qui dépasse.|White page, soft greys, nothing out of place.
+Phosphore vert, chasse fixe, angles droits.|Green phosphor, fixed width, right angles.
+Néon|Neon
+Nuit violette, lueurs roses, horizon rétro.|Purple night, pink glows, retro horizon.
+Pilules, aplats pastel, beaucoup d’air.|Pills, flat pastels, plenty of air.
+Néo-brutaliste|Neo-brutalist
+Contours noirs, ombres dures, couleurs franches.|Black outlines, hard shadows, bold colours.
+Wikipédia|Wikipedia
+Couper ou rendre le son de l’onglet|Mute or unmute the tab
+Fermer les autres onglets|Close other tabs
+Fermer les onglets inactifs|Close idle tabs
+Fermer les onglets en double|Close duplicate tabs
+Mettre les autres onglets en veille|Put other tabs to sleep
+Commencer une séance de travail|Start a work session
+Passer du clair au sombre|Switch between light and dark
+Lire ou arrêter l’ambiance sonore|Play or stop the soundscape
+Assistant de démarrage|Setup assistant
+Ajouter ou retirer des favoris|Add or remove bookmark
+Copier l’adresse de la page|Copy page address
+Code source de la page|Page source code
+Vérifier la version de Chromium|Check the Chromium version
+Redémarrer Ferrox|Restart Ferrox
+Quitter Ferrox|Quit Ferrox
+Moteur de recherche|Search engine
+Thème|Theme
+Apparence|Appearance
+Onglet fermé|Closed tab
+Chercher « {} » dans les réglages|Search settings for “{}”
+fichier plus petit que le minimum réglé dans Prism|file smaller than the minimum set in Prism
+le site n’accepte que le navigateur|the site only accepts the browser
+Prism est réglé pour n’agir que sur demande|Prism is set to act only on request
+Prism a répondu trop tard|Prism answered too late
+refusé par Prism|refused by Prism
+Profils|Profiles
+Principal|Main
+Sans nom|Unnamed
+Ce profil n’existe plus.|This profile no longer exists.
+Nom non enregistré : {}|Name not saved: {}
+{} profils au plus.|{} profiles at most.
+Profil impossible à créer : {}|Cannot create the profile: {}
+Copie impossible : {}|Cannot copy: {}
+Le profil principal ne se supprime pas.|The main profile cannot be deleted.
+Ce profil est ouvert. Fermez sa fenêtre d’abord.|This profile is open. Close its window first.
+Suppression incomplète : {}|Incomplete deletion: {}
+Profil impossible à ouvrir : {}|Cannot open the profile: {}
+Pas de réponse.|No answer.
+Cette adresse n’est pas un flux RSS ou Atom.|This address is not an RSS or Atom feed.
+Image invalide.|Invalid image.
+Enregistrement impossible : {}|Cannot save: {}
+Format non reconnu. Utilisez une image, un GIF ou une vidéo WebM, MP4 ou MOV.|Format not recognised. Use an image, a GIF or a WebM, MP4 or MOV video.
+Format non reconnu. Utilisez un fichier MP3, OGG, FLAC ou WAV.|Format not recognised. Use an MP3, OGG, FLAC or WAV file.
+Vignette invalide.|Invalid thumbnail.
+Fichier trop lourd : 1 Go au maximum.|File too large: 1 GB at most.
+Import incomplet.|Incomplete import.
+Couleur d’accent|Accent colour
+Changez une couleur : une copie personnelle du thème est créée, l’original reste intact.|Change a colour: a personal copy of the theme is made, the original stays as it was.
+Nom du thème|Theme name
+Supprimer ce thème|Delete this theme
+Aide : {}|Help: {}
+Automatique suit le réglage clair ou sombre de votre ordinateur.|Automatic follows your computer’s light or dark setting.
+Clair|Light
+Sombre|Dark
+Automatique|Automatic
+Thème clair|Light theme
+Thème sombre|Dark theme
+Un clic change toute l’apparence. Tout reste modifiable ensuite.|One click changes the whole look. Everything can still be adjusted afterwards.
+Couleurs|Colours
+L’accent, puis chaque partie de l’interface.|The accent, then each part of the interface.
+Thèmes|Themes
+En haut|On top
+Sur le côté|On the side
+Forme|Shape
+Intégrés|Built in
+Détachés|Detached
+Soulignés|Underlined
+Densité|Density
+Compacte|Compact
+Normale|Normal
+Aérée|Roomy
+Taille du texte|Text size
+Police|Font
+Poppins est fournie avec Ferrox. Sinon, le nom d’une police installée. Vide : police du système.|Poppins comes with Ferrox. Otherwise, the name of an installed font. Empty: system font.
+Police du système|System font
+Arrondi des angles|Corner radius
+Épaisseur des bordures|Border width
+Flou du verre|Glass blur
+Surfaces posées sur le fond d’écran.|Surfaces laid over the wallpaper.
+Opacité du verre|Glass opacity
+Largeur du panneau latéral|Side panel width
+Notes et sites épinglés, par le bouton de la barre d’outils.|Notes and pinned sites, from the toolbar button.
+Barre de favoris|Bookmarks bar
+Elle apparaît dès que vous ajoutez un favori avec l’étoile.|It appears as soon as you add a bookmark with the star.
+Barre de titre du système|System title bar
+Prend effet au prochain démarrage.|Takes effect at next startup.
+Texte|Text
+Formes et effets|Shapes and effects
+Barres|Bars
+Retirer : {}|Remove: {}
+Retirer|Remove
+Glisser, ou flèches du clavier|Drag, or use the arrow keys
+Barre d’outils|Toolbar
+Glissez pour réordonner. Ce qui précède la barre d’adresse est à gauche, le reste à droite.|Drag to reorder. What comes before the address bar is on the left, the rest on the right.
+Aperçu|Preview
+Aperçu de {}|Preview of {}
+Favori|Favourite
+Favori : {}|Favourite: {}
+Supprimer|Delete
+Vidéo|Video
+Ajouter des fonds d’écran|Add wallpapers
+Tous|All
+Afficher le fond d’écran|Show the wallpaper
+Assombrir|Darken
+Garde l’heure et les textes lisibles.|Keeps the time and text readable.
+Flou|Blur
+Luminosité|Brightness
+0 % : noir et blanc.|0%: black and white.
+Animer les vidéos et les GIF|Animate videos and GIFs
+Coupé : l’image reste fixe, et le processeur se repose.|Off: the picture stays still and the processor rests.
+Collection de ce fond|Collection of this wallpaper
+Un nom libre, par exemple « Mer ». Sert à choisir les fonds qui défilent.|Any name, for example “Sea”. Used to choose which wallpapers rotate.
+Aucune|None
+Changer de fond|Change wallpaper
+Jamais|Never
+À chaque nouvel onglet|On every new tab
+Toutes les 15 min|Every 15 min
+Toutes les heures|Every hour
+Chaque jour|Every day
+Selon le moment de la journée|By time of day
+Ne rien changer|Change nothing
+Matin, de 6 h à 12 h|Morning, 6 am to noon
+Après-midi, de 12 h à 18 h|Afternoon, noon to 6 pm
+Soir, de 18 h à 22 h|Evening, 6 pm to 10 pm
+Nuit, de 22 h à 6 h|Night, 10 pm to 6 am
+Parmi|Among
+Au hasard|Shuffle
+Évite les fonds vus récemment.|Avoids wallpapers seen recently.
+Fond suivant|Next wallpaper
+Changer maintenant|Change now
+Fond précédent|Previous wallpaper
+Les 30 derniers sont retenus.|The last 30 are remembered.
+Revenir|Go back
+Rangez d’abord vos fonds dans des collections : « Son affichage », puis « Collection de ce fond ».|First sort your wallpapers into collections: “Its display”, then “Collection of this wallpaper”.
+Bibliothèque|Library
+Image, GIF ou WebP animé, vidéo WebM, MP4 ou MOV, jusqu’à 1 Go. Les vidéos H.264 sont converties une fois pour toutes : gardez cette page ouverte pendant ce temps.|Image, animated GIF or WebP, WebM, MP4 or MOV video, up to 1 GB. H.264 videos are converted once and for all: keep this page open meanwhile.
+Ramener les images géantes à la 4K|Shrink giant images to 4K
+Une photo de 50 mégapixels occupe 200 Mo de mémoire, pour le même résultat à l’écran.|A 50-megapixel photo takes 200 MB of memory, for the same result on screen.
+Son affichage|Its display
+Sur la page Nouvel onglet|On the New tab page
+Défilement|Rotation
+Couleurs du navigateur|Browser colours
+Confirmer la suppression|Confirm deletion
+affichée|shown
+Afficher|Show
+Pour cette page seulement.|For this page only.
+Afficher d’elle-même|Show by itself
+De telle heure à telle heure. Deux heures égales : jamais.|From one time to another. Two equal times: never.
+Copier la page affichée|Copy the shown page
+Chaque page garde ses widgets, son fond, ses raccourcis et ses couleurs. Les réglages ci-dessous sont ceux de la page affichée.|Each page keeps its widgets, wallpaper, shortcuts and colours. The settings below are those of the shown page.
+Afficher : {}|Show: {}
+Dupliquer|Duplicate
+Nom de la disposition|Layout name
+Enregistrer l’actuelle|Save the current one
+Annuler le dernier changement|Undo the last change
+Déplacer et redimensionner|Move and resize
+Sur votre page|On your page
+Dépliez un widget pour le régler.|Expand a widget to adjust it.
+Dispositions|Layouts
+Changer de disposition remplace les widgets affichés. « Annuler » revient en arrière.|Changing layout replaces the widgets shown. “Undo” goes back.
+Fermer ces sites pendant une séance|Close these sites during a session
+Tant qu’un Pomodoro est en phase de travail. Une page déjà ouverte le reste.|While a Pomodoro is in its work phase. A page already open stays open.
+Mode concentration|Focus mode
+Sites à fermer, un par ligne|Sites to close, one per line
+Un site par ligne|One site per line
+Modifier|Edit
+Modifier {}|Edit {}
+Par défaut|Default
+Choisir|Choose
+Ajouter un moteur|Add an engine
+Remettre ceux d’origine|Restore the original ones
+Suggestions de Google|Google suggestions
+Avec le moteur Google, ce que vous tapez dans la barre lui est envoyé au fil de la frappe, sans vos cookies, jusqu’à ce que cela forme une adresse. Rien en onglet privé.|With the Google engine, what you type in the bar is sent to it as you type, without your cookies, until it forms an address. Nothing in private tabs.
+Moteurs|Engines
+Dans la barre d’adresse, un mot-clé suivi d’une espace choisit le moteur : « g recherche » pour Google, « b recherche » pour Brave.|In the address bar, a keyword followed by a space picks the engine: “g search” for Google, “b search” for Brave.
+Mot-clé|Keyword
+Adresse, où %s remplace la recherche|Address, where %s stands for the search
+Enregistrer|Save
+Vide : page Nouvel onglet.|Empty: New tab page.
+Rouvrir les onglets au démarrage|Reopen tabs at startup
+Mettre en veille les onglets inactifs|Put idle tabs to sleep
+Libère leur mémoire. Un onglet qui joue du son, utilise le micro ou contient un formulaire commencé reste actif.|Frees their memory. A tab that plays sound, uses the microphone or holds a started form stays awake.
+Langues demandées aux sites|Languages requested from sites
+Codes séparés par des virgules, la préférée en premier. Prend effet au prochain démarrage.|Codes separated by commas, preferred first. Takes effect at next startup.
+Langue de Ferrox|Ferrox language
+Les textes de Chromium, comme certains messages d’erreur, suivent au prochain démarrage.|Chromium’s own text, such as some error messages, follows at next startup.
+Démarrage|Startup
+Langue|Language
+Dossier|Folder
+Changer…|Change…
+Demander où enregistrer chaque fichier|Ask where to save each file
+Ranger par type|Sort by type
+Images, Vidéos, Musique, Documents… chacun dans son sous-dossier. Le dossier choisi pour un site, depuis le cadenas, passe avant.|Images, Videos, Music, Documents… each in its own subfolder. A folder chosen for a site, from the padlock, comes first.
+Éteint : Ferrox télécharge lui-même.|Off: Ferrox downloads by itself.
+Prism est ouvert et répond. Vos prochains téléchargements lui seront confiés.|Prism is open and answering. Your next downloads will be handed to it.
+Prism n’est pas ouvert, ou pas installé : Ferrox télécharge lui-même en attendant.|Prism is not open, or not installed: Ferrox downloads by itself meanwhile.
+Confier les téléchargements à Prism|Hand downloads to Prism
+Prism reçoit l’adresse du fichier et les cookies de ce site, comme avec sa propre extension. Jamais depuis un onglet privé. S’il refuse ou ne répond pas, Ferrox prend le relais.|Prism receives the file address and that site’s cookies, as with its own extension. Never from a private tab. If it refuses or does not answer, Ferrox takes over.
+Site officiel|Official site
+Pour voir la progression ici, autorisez-le dans Prism, Réglages, « MCP & CLI ».|To see progress here, allow it in Prism, Settings, “MCP & CLI”.
+Télécharger Prism|Download Prism
+Un gestionnaire de téléchargements libre : plusieurs connexions, reprise, files d’attente.|A free download manager: several connections, resuming, queues.
+{}, dont {} déjà présents|{}, including {} already there
+Importer|Import
+Examiner|Examine
+Ni Chrome, ni Brave, ni Edge, ni Firefox n’a été trouvé sur cet ordinateur.|Neither Chrome, Brave, Edge nor Firefox was found on this computer.
+Depuis un fichier|From a file
+Archive de Google Takeout (.zip), favoris exportés (.html), mots de passe exportés (.csv), historique Chrome (.json).|Google Takeout archive (.zip), exported bookmarks (.html), exported passwords (.csv), Chrome history (.json).
+Choisir…|Choose…
+Rien n’est envoyé sur Internet, et rien n’est repris avant votre accord.|Nothing is sent over the Internet, and nothing is imported before you agree.
+Vos données Chrome|Your Chrome data
+Sur la page de Google, ne gardez que « Chrome », puis importez ici l’archive reçue.|On Google’s page, keep only “Chrome”, then import the archive you receive here.
+Ouvrir Google Takeout|Open Google Takeout
+Vos mots de passe Google|Your Google passwords
+Paramètres, puis « Exporter les mots de passe ». Importez le fichier CSV ici, puis supprimez-le.|Settings, then “Export passwords”. Import the CSV file here, then delete it.
+Ouvrir le gestionnaire|Open the manager
+Vos services Google|Your Google services
+Vous vous y connectez comme sur n’importe quel site, sur la page de Google. Ferrox ne voit pas votre mot de passe.|You sign in as on any site, on Google’s page. Ferrox does not see your password.
+Se connecter|Sign in
+Compte Google|Google account
+La synchronisation de Chrome est réservée à Chrome : aucune API de Google ne donne vos favoris, votre historique ou vos mots de passe à un autre navigateur. Ferrox ne propose donc pas de « synchronisation Google ».|Chrome sync is reserved for Chrome: no Google API gives your bookmarks, history or passwords to another browser. So Ferrox does not offer “Google sync”.
+Remplacer et redémarrer|Replace and restart
+La première copie se fait au prochain démarrage.|The first copy is made at next startup.
+Copies automatiques|Automatic copies
+Réglages, favoris et tâches, chaque jour, sept copies au plus. L’état actuel est copié avant tout retour.|Settings, bookmarks and tasks, every day, seven copies at most. The current state is copied before going back.
+Tout effacer ?|Erase it all?
+Nom du profil|Profile name
+celui-ci|this one
+ouvert|open
+Chacun a ses favoris, son historique, ses extensions, ses mots de passe, ses cookies et sa fenêtre. Dupliquer copie réglages, favoris, tâches, fonds et extensions, jamais l’historique, les cookies ni les mots de passe. Pour transporter un profil, ouvrez-le puis utilisez Sauvegarde. Les liens cliqués dans d’autres logiciels s’ouvrent dans le profil principal.|Each has its own bookmarks, history, extensions, passwords, cookies and window. Duplicating copies settings, bookmarks, tasks, wallpapers and extensions, never history, cookies or passwords. To move a profile elsewhere, open it, then use Backup. Links clicked in other programs open in the main profile.
+Joindre l’historique|Include history
+Joindre les fonds, sons et extensions|Include wallpapers, sounds and extensions
+Le fichier peut devenir lourd.|The file can get large.
+Sauvegarder|Back up
+Réglages, thèmes, dispositions, favoris, tâches, onglets. Jamais les mots de passe : exportez-les à part.|Settings, themes, layouts, bookmarks, tasks, tabs. Never passwords: export them separately.
+Enregistrer sous…|Save as…
+Restaurer|Restore
+Remplace les données actuelles après un résumé. Les extensions restaurées restent éteintes jusqu’à votre accord.|Replaces current data after a summary. Restored extensions stay off until you agree.
+Sauvegarde|Backup
+Un seul fichier, à garder ou à emporter sur un autre ordinateur.|A single file, to keep or take to another computer.
+Apparence et interface|Appearance and interface
+Page Nouvel onglet|New tab page
+Raccourcis clavier|Keyboard shortcuts
+Confidentialité|Privacy
+Tous les réglages|All settings
+Confirmer|Confirm
+Remettre à zéro|Reset
+Vos favoris, votre historique, vos fonds et vos mots de passe ne sont pas touchés.|Your bookmarks, history, wallpapers and passwords are not affected.
+Bloquer les traqueurs connus|Block known trackers
+Une centaine de régies et d’outils de mesure, quand un autre site les appelle. Ce n’est pas un bloqueur de publicités complet : pour cela, installez uBlock Origin Lite.|About a hundred ad networks and measurement tools, when another site calls them. This is not a full ad blocker: for that, install uBlock Origin Lite.
+Requêtes bloquées|Requests blocked
+Depuis l’ouverture de Ferrox.|Since Ferrox was opened.
+Bloquer les cookies tiers|Block third-party cookies
+Certaines connexions par un autre site peuvent cesser de marcher.|Some sign-ins through another site may stop working.
+Demander à ne pas être suivi|Ask not to be tracked
+Un simple souhait : les sites sont libres de l’ignorer.|Only a wish: sites are free to ignore it.
+Toujours en HTTPS|Always use HTTPS
+Ferrox essaie l’adresse chiffrée, et demande avant d’ouvrir un site qui n’en a pas.|Ferrox tries the encrypted address, and asks before opening a site that has none.
+Autorisé|Allowed
+Refusé|Refused
+Oublier|Forget
+Aucun site n’a encore reçu de réponse.|No site has been given an answer yet.
+Aucune règle. Cliquez sur le cadenas, à gauche de l’adresse, pour en créer une.|No rules. Click the padlock, left of the address, to create one.
+{} requêtes arrêtées en 30 jours, hors onglets privés.|{} requests stopped in 30 days, private tabs excluded.
+Adresse de la liste|List address
+Lire maintenant|Read now
+L’historique|History
+Avec les onglets fermés, les téléchargements et le temps passé.|With closed tabs, downloads and time spent.
+Cookies, cache et données des sites|Cookies, cache and site data
+Vous serez déconnecté partout à chaque fermeture. Vos extensions gardent leurs réglages.|You will be signed out everywhere each time you close. Your extensions keep their settings.
+Historique, cookies et cache|History, cookies and cache
+Vous serez déconnecté des sites.|You will be signed out of sites.
+Effacer|Clear
+Confirmer l’effacement|Confirm clearing
+Autorisations des sites|Site permissions
+Caméra, micro, position, notifications… « Oublier » fera redemander.|Camera, microphone, location, notifications… “Forget” makes the site ask again.
+Règles par site|Site rules
+Traqueurs arrêtés|Trackers stopped
+Domaines les plus bloqués. Ferrox ne note pas sur quels sites.|Most blocked domains. Ferrox does not record on which sites.
+Liste de blocage supplémentaire|Extra block list
+L’adresse d’une liste de domaines publiée par quelqu’un en qui vous avez confiance, relue chaque semaine. Ferrox n’en fournit aucune et ne comprend que les domaines entiers, pas toutes les règles d’EasyList.|The address of a domain list published by someone you trust, read again every week. Ferrox provides none and only understands whole domains, not every EasyList rule.
+Effacer à la fermeture|Clear on close
+Après un arrêt brutal, l’effacement attend la fermeture suivante.|After a crash, clearing waits for the next close.
+Effacer maintenant|Clear now
+Activer {}|Turn on {}
+Aucune extension installée.|No extension installed.
+Ferrox doit redémarrer pour appliquer ces changements.|Ferrox must restart to apply these changes.
+Redémarrer|Restart
+Installer un fichier .zip ou .crx…|Install a .zip or .crx file…
+Un dossier…|A folder…
+Extensions Chrome|Chrome extensions
+Format Manifest V3. Chromium les isole et applique leurs permissions, listées ici : une extension qui lit tous les sites voit aussi votre banque. N’installez que ce que vous connaissez.|Manifest V3 format. Chromium isolates them and enforces their permissions, listed here: an extension that reads all sites also sees your bank. Only install what you know.
+Ce qui ne marche pas|What does not work
+Le Chrome Web Store n’installe rien ici : utilisez le fichier publié par l’auteur, souvent sur GitHub, ou l’import depuis Chrome. Il n’y a pas de mise à jour automatique : réinstallez la nouvelle version par-dessus. La fenêtre d’une extension s’ouvre dans le panneau latéral. Ses raccourcis clavier et son compteur sur le bouton ne sont pas repris. Ferrox ne montre pas ses onglets aux extensions : une fenêtre qui veut agir sur « l’onglet actif » n’en trouvera aucun. Celles qui agissent dans les pages ou filtrent le réseau ne sont pas gênées.|The Chrome Web Store installs nothing here: use the file published by the author, often on GitHub, or import from Chrome. There are no automatic updates: reinstall the new version over the old one. An extension’s window opens in the side panel. Its keyboard shortcuts and the counter on its button are not carried over. Ferrox does not show its tabs to extensions: a window that wants to act on “the active tab” will find none. Those that work inside pages or filter the network are not affected.
+Appuyez sur les touches…|Press the keys…
+Changer : {}|Change: {}
+Aucun|None
+Raccourci d’origine|Original shortcut
+Raccourci d’origine : {}|Original shortcut: {}
+Cliquez sur un raccourci, puis appuyez sur les nouvelles touches.|Click a shortcut, then press the new keys.
+CSS personnalisé|Custom CSS
+Appliqué à toute l’interface de Ferrox, pas aux sites. Cette page-ci l’ignore : vous pourrez toujours revenir le corriger.|Applied to the whole Ferrox interface, not to sites. This page ignores it: you can always come back and fix it.
+Partager une apparence|Share a look
+Thème, style, barre d’outils et disposition, sans vos fonds ni vos données. Copiez ce texte pour le partager, ou collez celui d’un autre. Le CSS personnalisé n’en fait pas partie : il pourrait masquer des avertissements.|Theme, style, toolbar and layout, without your wallpapers or data. Copy this text to share it, or paste someone else’s. Custom CSS is not included: it could hide warnings.
+Apparence au format JSON|Look as JSON
+Importer cette apparence|Import this look
+Comparer à la dernière version de Chrome|Compare with the latest Chrome version
+Vérifier|Check
+Revoir|Run again
+Netflix et les services à DRM (Widevine) ne se lisent pas, ni les vidéos H.264 des sites qui n’offrent rien d’autre.|Netflix and services with DRM (Widevine) do not play, nor do H.264 videos on sites that offer nothing else.
+Ferrox ne se met pas à jour tout seul : installez la nouvelle version par-dessus, vos données sont gardées.|Ferrox does not update itself: install the new version over the old one, your data is kept.
+L’application n’est pas signée : macOS et Windows affichent un avertissement à la première ouverture.|The application is not signed: macOS and Windows show a warning the first time it opens.
+Sur macOS 12, Chromium s’arrête à la version 150, qui ne reçoit plus de correctifs de sécurité.|On macOS 12, Chromium stops at version 150, which no longer receives security fixes.
+Moteur à remplacer|Engine to replace
+Limites connues|Known limits
+Fonds d’écran|Wallpapers
+Recherche|Search
+Navigation|Browsing
+Import et Google|Import and Google
+Raccourcis|Shortcuts
+Avancé|Advanced
+À propos|About
+Chercher un réglage|Find a setting
+Aucun réglage ne correspond.|No matching setting.
+Fonds|Wallpapers
+Un style de départ|A starting style
+Votre page|Your page
+Chaque widget se déplace et se règle ensuite avec le bouton en bas à droite de la page.|Each widget can then be moved and adjusted with the button at the bottom right of the page.
+Vie privée|Privacy
+Ce que vous tapez lui est envoyé au fil de la frappe.|What you type is sent to it as you type.
+Prism est ouvert sur cet ordinateur.|Prism is open on this computer.
+Prism n’a pas été trouvé. Ce réglage servira si vous l’installez.|Prism was not found. This setting will apply if you install it.
+Lui confier les téléchargements|Hand downloads to it
+Étape {} sur {}|Step {} of {}
+Passer|Skip
+Retour|Back
+Continuer|Continue
+Coffre fermé|Vault closed
+Chiffrés sur cet ordinateur. La clé est gardée par {}. Sur un site connu, le bouton clé de la barre d’adresse remplit le formulaire : rien n’est rempli sans votre clic.|Encrypted on this computer. The key is held by {}. On a known site, the key button in the address bar fills in the form: nothing is filled in without your click.
+Identifiant|Username
+Mot de passe|Password
+Importer depuis un autre navigateur…|Import from another browser…
+Chercher un compte|Find an account
+Oui ?|Yes?
+Masquer|Hide
+Copier le mot de passe|Copy password
+Papier|Paper
+Givre|Frost
+Mousse|Moss
+Abysse|Abyss
+Verre|Glass
+Brut|Raw
+Contraste élevé|High contrast
+Cadre|Frame
+Champs|Fields
+Moteur personnalisé|Custom engine
+le Trousseau de macOS|the macOS Keychain
+votre session Windows (DPAPI)|your Windows session (DPAPI)
+un fichier lisible par votre seul compte|a file only your account can read
+Générateur aléatoire indisponible : {}|Random generator unavailable: {}
+Chiffrement impossible.|Cannot encrypt.
+Coffre illisible.|Vault unreadable.
+Coffre illisible : il a été modifié, ou vient d’un autre ordinateur.|Vault unreadable: it was altered, or comes from another computer.
+La clé du coffre n’est plus dans le système : il ne peut pas être ouvert.|The vault key is no longer in the system: it cannot be opened.
+Coffre non enregistré : {}|Vault not saved: {}
+Coffre des mots de passe|Password vault
+Clé du Trousseau invalide.|Invalid Keychain key.
+Le Trousseau a refusé l’accès (code {}).|The Keychain refused access (code {}).
+Le Trousseau a refusé la clé (code {}).|The Keychain refused the key (code {}).
+Windows a refusé d’ouvrir la clé du coffre.|Windows refused to open the vault key.
+Clé du coffre invalide.|Invalid vault key.
+Clé non enregistrée : {}|Key not saved: {}
+Bienvenue|Welcome
+Rechercher ou saisir une adresse|Search or enter an address
+Adresse|Address
+Glissez pour déplacer, le coin pour agrandir. Clavier : flèches, puis Maj + flèches.|Drag to move, the corner to resize. Keyboard: arrows, then Shift + arrows.
+Ajouter…|Add…
+Terminé|Done
+Personnaliser|Customise
+Personnaliser cette page|Customise this page
+Son coupé|Muted
+Bleu|Blue
+Vert|Green
+Rose|Pink
+Violet|Purple
+Jaune|Yellow
+Groupe|Group
+Clic : plier ou déplier. Clic droit : modifier.|Click: fold or unfold. Right-click: edit.
+Changer d’espace de travail|Change workspace
+Réduire|Minimise
+Agrandir|Maximise
+Fermer|Close
+Page précédente|Back
+Page suivante|Forward
+Ambiance sonore|Soundscape
+Séance de travail|Work session
+Lecteurs : musique et vidéos ouvertes|Players: open music and videos
+Capturer la page|Capture the page
+Panneau : notes et sites épinglés|Panel: notes and pinned sites
+Arrêter le chargement|Stop loading
+Arrêter l’ambiance|Stop the soundscape
+Séance en cours|Session in progress
+Privé|Private
+Non sécurisé|Not secure
+Ce site : protections, autorisations et règles|This site: protections, permissions and rules
+Ce site|This site
+Retirer des favoris|Remove bookmark
+Résultat précédent|Previous result
+Résultat suivant|Next result
+Bloquer|Block
+Cette fois|This time
+Autoriser|Allow
+Connexion demandée par|Sign-in requested by
+Plus tard|Later
+Commencer : {}|Start: {}
+: terminé.|: finished.
+Sécurité|Security
+Me le rappeler dans une semaine|Remind me in a week
+En savoir plus|Learn more
+Connexion chiffrée.|Encrypted connection.
+Connexion non chiffrée : tout peut être lu en chemin.|Unencrypted connection: anything can be read on the way.
+Le blocage des traqueurs est coupé.|Tracker blocking is off.
+Rien n’est bloqué ici, à votre demande.|Nothing is blocked here, as you asked.
+Aucun traqueur connu sur cette page.|No known tracker on this page.
+{} requêtes de traqueurs bloquées :|{} tracker requests blocked:
+et {} autres|and {} more
+Bloquer de nouveau les traqueurs ici|Block trackers here again
+Ne rien bloquer sur ce site|Block nothing on this site
+Rendre le son à ce site|Unmute this site
+Toujours muet sur ce site|Always mute this site
+Permettre sa mise en veille|Let it go to sleep
+Ne jamais le mettre en veille|Never put it to sleep
+Dossier de ses téléchargements…|Folder for its downloads…
+Ne plus ranger ses fichiers à part|Stop filing its downloads separately
+{} : {}. Oublier|{}: {}. Forget
+Effacer ses cookies et ses données|Clear its cookies and data
+Espaces de travail…|Workspaces…
+Panneau latéral…|Side panel…
+Profils…|Profiles…
+Lecteurs ouverts…|Open players…
+Réglages et thèmes|Settings and themes
+Détacher|Unpin
+Épingler|Pin
+Rendre le son|Unmute
+Couper le son|Mute
+Garder cet onglet|Keep this tab
+Rendre temporaire|Make temporary
+Retirer du groupe|Remove from group
+Vers « {} »|To “{}”
+Nouveau groupe|New group
+Vers l’espace « {} »|To space “{}”
+Nom du groupe|Group name
+Dégrouper|Ungroup
+Fermer le groupe|Close group
+Nom de l’espace|Space name
+Supprimer cet espace, garder ses onglets|Delete this space, keep its tabs
+Nouvel espace|New space
+Enregistrer ces onglets comme session|Save these tabs as a session
+Épingler la page affichée ici|Pin the shown page here
+Fermer ce panneau et l’arrêter|Close this panel and stop it
+En faire un onglet|Turn into a tab
+Retirer de cette liste|Remove from this list
+Petite fenêtre au-dessus des autres|Small window above the others
+Aller à cette page|Go to this page
+Rien à écouter ni à regarder|Nothing to listen to or watch
+Aucune extension en marche|No extension running
+Gérer les extensions|Manage extensions
+{} : options|{}: options
+Écrivez ici. Tout est gardé sur cet ordinateur.|Write here. Everything stays on this computer.
+Noter la page affichée|Note the shown page
+Gérer les profils|Manage profiles
+Continuer sans chiffrement|Continue without encryption
+Sans chiffrement, le réseau que vous utilisez peut lire et modifier cette page.|Without encryption, the network you are using can read and change this page.
+Impossible d’ouvrir cette page|Cannot open this page
+Vérifiez l’adresse et votre connexion, puis réessayez.|Check the address and your connection, then try again.
+Détail technique : {}|Technical detail: {}
+Onglets fermés · {}|Closed tabs · {}
+Nom de la session|Session name
+{} onglets|{} tabs
+Oublier ?|Forget?
+Sessions enregistrées · {}|Saved sessions · {}
+Rechercher dans l’historique|Search history
+Effacer l’historique et les cookies|Clear history and cookies
+Aucune page trouvée.|No page found.
+Afficher plus ({} restantes)|Show more ({} left)
+Aucun favori. Cliquez sur l’étoile dans la barre d’adresse pour garder une page.|No bookmarks. Click the star in the address bar to keep a page.
+{} Go|{} GB
+{} Mo|{} MB
+{} Ko|{} KB
+Go|GB
+Mo|MB
+Ko|KB
+Séance de travail en cours|Work session in progress
+{} est fermé jusqu’à la fin de la séance, dans {} min.|{} is closed until the session ends, in {} min.
+Ouvrir quand même, 5 minutes|Open anyway, 5 minutes
+Oui|Yes
+Non|No
+Taille|Size
+Fond|Background
+Carte|Card
+Alignement|Alignment
+Gauche|Left
+Centre|Centre
+Droite|Right
+Couleur du texte|Text colour
+Choisie|Chosen
+Couleur choisie|Chosen colour
+Horloge|Clock
+L’heure de votre ordinateur, avec la date.|Your computer’s time, with the date.
+Chiffres|Digits
+Aiguilles|Hands
+Heures|Hours
+Secondes|Seconds
+Date dessous|Date below
+Fuseau horaire|Time zone
+vide : le vôtre ; ex. Asia/Tokyo|empty: yours; e.g. Asia/Tokyo
+Le jour, seul.|The day, on its own.
+Avec le moteur choisi dans les réglages.|With the engine chosen in settings.
+Vos sites, ajoutés un par un avec « + ».|Your sites, added one by one with “+”.
+Afficher les noms|Show names
+Vos favoris, ou un seul de leurs dossiers.|Your bookmarks, or just one of their folders.
+vide : la barre de favoris|empty: the bookmarks bar
+Météo|Weather
+Températures d’Open-Meteo. Seul le nom de la ville est envoyé.|Temperatures from Open-Meteo. Only the city name is sent.
+Ville|City
+ex. Lyon|e.g. London
+Unité|Unit
+Jours à venir|Coming days
+Une phrase à vous. Plusieurs lignes : une par jour.|A sentence of your own. Several lines: one per day.
+Bonne journée.|Have a good day.
+Un message par ligne|One message per line
+Changer|Change
+Chaque onglet|Every tab
+Séances de travail et pauses. Le compte continue onglet fermé.|Work sessions and breaks. The count goes on with the tab closed.
+Séances avant elle|Sessions before it
+Enchaîner tout seul|Carry on automatically
+Un compte à rebours de la durée voulue.|A countdown of any length.
+Durée|Length
+Votre liste, partagée par tous les onglets.|Your list, shared by all tabs.
+Temps de travail et séances des sept derniers jours.|Work time and sessions over the last seven days.
+Objectif par jour|Daily goal
+Pluie, feu, vagues… plusieurs sons à la fois.|Rain, fire, waves… several sounds at once.
+Un bloc-notes, gardé sur cet ordinateur.|A notepad, kept on this computer.
+Calendrier|Calendar
+Le mois, et vos dates à retenir.|The month, and your dates to remember.
+Agenda dessous|Agenda below
+Flux|Feed
+Les derniers articles d’un site, par son flux RSS ou Atom.|A site’s latest articles, from its RSS or Atom feed.
+Adresse du flux|Feed address
+Ce qui arrive, puis les derniers fichiers reçus.|What is arriving, then the latest files received.
+Batterie|Battery
+Charge et autonomie de l’ordinateur.|Charge and time left on this computer.
+Mémoire et processeur utilisés par Ferrox.|Memory and processor used by Ferrox.
+Temps passé|Time spent
+Minutes par site, aujourd’hui. Compté sur cet ordinateur seulement, et seulement si ce widget est présent.|Minutes per site, today. Counted on this computer only, and only if this widget is present.
+Grand bouton|Big button
+Un site à vous, en grand.|A site of yours, large.
+Mon site|My site
+ex. Courrier|e.g. Mail
+Onglet privé.|Private tab.
+L’historique et les cookies de cet onglet ne sont pas conservés. Votre fournisseur d’accès et les sites visités voient toujours votre navigation.|This tab’s history and cookies are not kept. Your Internet provider and the sites you visit still see your browsing.
+Adresse du flux RSS|RSS feed address
+Lecture en cours…|Reading…
+Ouvrir le tableau de bord|Open the dashboard
+Onglets éveillés|Tabs awake
+{} aujourd’hui|{} today
+Rien encore aujourd’hui.|Nothing yet today.
+Rechercher avec {}|Search with {}
+Rechercher|Search
+Ajouter un raccourci|Add a shortcut
+Adresse, par exemple youtube.com|Address, for example youtube.com
+Nom (facultatif)|Name (optional)
+Nouveau raccourci|New shortcut
+Aucun favori ici.|No bookmarks here.
+Votre ville|Your city
+Relevé en cours…|Reading the weather…
+Ressenti {}|Feels like {}
+Écrivez ici…|Write here…
+Aujourd’hui|Today
+Hier|Yesterday
+Import interrompu.|Import interrupted.
+Un import est déjà en cours.|An import is already in progress.
+Utiliser ce fond|Use this wallpaper
+Crayon|Pen
+Recadrer|Crop
+Copier|Copy
+Couleur|Colour
+Enregistrée : {}|Saved: {}
+Enregistrement impossible. {}|Cannot save. {}
+Image copiée.|Image copied.
+Copie refusée par le système. Enregistrez le fichier à la place.|The system refused the copy. Save the file instead.
+Aucune capture en mémoire. Elle disparaît quand Ferrox se ferme.|No capture in memory. It disappears when Ferrox closes.
+Annuler@dl-stop|Cancel
+Annuler@bande-non|Cancel
+Annuler@restaurer-non|Cancel
+Annuler@import-non|Cancel
+Annuler@moteur-modifier|Cancel
+{} %|{}%
+Entrée|Enter
+Espace|Space
+Page préc.|Page up
+Page suiv.|Page down
+Fin|End
+Début|Home
+Inser|Ins
+Suppr|Del
+Ctrl+Maj+{}|Ctrl+Shift+{}
+Maj+Échap|Shift+Esc
+Maj+{}|Shift+{}
+Langue de Ferrox · Language|Ferrox language · Langue
+Masquer Ferrox|Hide Ferrox
+Masquer les autres|Hide others
+Tout afficher|Show all
+Édition|Edit
+Rétablir|Redo
+Couper|Cut
+Coller|Paste
+Coller sans mise en forme|Paste without formatting
+Tout sélectionner|Select all
+Fenêtre|Window
+Placer dans le Dock|Move to Dock
+Réduire/agrandir|Zoom
+Régler|Adjust
+Secteur|Mains
+Chargé, ou sans batterie|Charged, or no battery
+En charge|Charging
+Sur batterie|On battery
+aujourd’hui|today
+aujourd’hui sur {}|today of {}
+{} séance|{} session
+{} séances|{} sessions
+rien de bloqué|nothing blocked
+muet|muted
+jamais en veille|never asleep
+fichiers dans {}|files in {}
+Pavé {}|Numpad {}
+Les mots de passe ne sont pas dans ce fichier.|Passwords are not in this file.
+Conversion de la vidéo : {} %|Converting the video: {}%
+Copie de {} : {} %|Copying {}: {}%
+{} : {}|{}: {}

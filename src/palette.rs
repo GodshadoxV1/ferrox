@@ -1,7 +1,9 @@
 //! Palette de commandes : tout ce que Ferrox sait faire, ouvrir ou retrouver, tapé après « > ».
 
 use crate::{
-    keys, modules,
+    keys,
+    langue::tr,
+    modules,
     nav::{Suggestion, plain},
     settings::SECTIONS,
     store::{Store, Theme},
@@ -78,8 +80,8 @@ pub fn find(store: &Store, open: &[TabInfo], spaces: &[(u32, String)], typed: &s
     let config = &store.config;
     let mut out: Vec<Suggestion> = COMMANDS
         .iter()
-        .filter(|(id, name, more)| matches(&words, &format!("{name} {more} {id}")))
-        .map(|(id, name, _)| entry("commande", *name, &keys::label(config, id), (*id).into()))
+        .filter(|(id, name, more)| matches(&words, &format!("{} {name} {more} {id}", tr(name))))
+        .map(|(id, name, _)| entry("commande", tr(name), &keys::label(config, id), (*id).into()))
         .collect();
     let start = words.first().cloned().unwrap_or_default();
     // Le nom d'abord, les synonymes ensuite. Le tri est stable : l'ordre de la table tranche.
@@ -94,32 +96,37 @@ pub fn find(store: &Store, open: &[TabInfo], spaces: &[(u32, String)], typed: &s
         }
     };
     for (id, name, _) in SECTIONS {
-        add("gear", "Réglages", name, format!("rubrique={id}"));
+        add("gear", tr("Réglages"), tr(name), format!("rubrique={id}"));
     }
     for (id, name) in spaces {
-        add("couches", "Espace", name, format!("espace={id}"));
+        add("couches", tr("Espace"), name, format!("espace={id}"));
     }
     for engine in &config.engines {
-        add("search", "Moteur de recherche", &engine.name, format!("moteur={}", engine.id));
+        add("search", tr("Moteur de recherche"), &engine.name, format!("moteur={}", engine.id));
     }
     for theme in Theme::builtin().iter().chain(&config.custom_themes) {
-        add("drop", "Thème", &theme.name, format!("theme={}", theme.id));
+        add("drop", tr("Thème"), &theme.name, format!("theme={}", theme.id));
     }
     for module in &modules::MODULES {
-        add("module", "Apparence", module.name, format!("module={}", module.id));
+        add("module", tr("Apparence"), module.name, format!("module={}", module.id));
     }
     for home in &config.homes {
-        add("home", "Page d’accueil", &home.name, format!("page-choix={}", home.id));
+        add("home", tr("Page d’accueil"), &home.name, format!("page-choix={}", home.id));
     }
     out.extend(tabs(open, typed));
     for (n, tab) in store.session.closed.iter().enumerate().rev() {
         if matches(&words, &format!("{} {}", tab.title, tab.url)) {
-            out.push(entry("history", &tab.title, "Onglet fermé", format!("ferme={n}")));
+            out.push(entry("history", &tab.title, tr("Onglet fermé"), format!("ferme={n}")));
         }
     }
     out.truncate(ROWS - 1);
     // Toujours une issue : les réglages ont leur propre recherche, bien plus fine.
-    out.push(entry("gear", format!("Chercher « {} » dans les réglages", typed.trim()), "", format!("reglage={}", typed.trim())));
+    out.push(entry(
+        "gear",
+        tr("Chercher « {} » dans les réglages").replace("{}", typed.trim()),
+        "",
+        format!("reglage={}", typed.trim()),
+    ));
     out
 }
 
@@ -135,7 +142,8 @@ mod tests {
             title: "Page perdue".into(),
             ..Default::default()
         });
-        let open = [TabInfo { id: 12, url: "https://crates.io/".into(), title: "Caisses".into(), ..Default::default() }];
+        let open =
+            [TabInfo { id: 12, url: "https://crates.io/".into(), title: "Caisses".into(), ..Default::default() }];
         let spaces = [(3, "Travail".to_owned())];
         let first = |typed: &str| find(&store, &open, &spaces, typed)[0].act.clone();
         assert_eq!(first("reglages"), "page:settings");

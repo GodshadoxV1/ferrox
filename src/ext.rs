@@ -139,7 +139,7 @@ fn messages(path: &Path, locale: Option<&str>) -> Value {
     };
     // `locale` vient du manifeste : ne jamais le laisser sortir du dossier.
     let own = locale.filter(|l| l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'));
-    read("fr").or_else(|| own.and_then(read)).unwrap_or_default()
+    read(if crate::langue::english() { "en" } else { "fr" }).or_else(|| own.and_then(read)).unwrap_or_default()
 }
 
 /// Remplace un texte `__MSG_nom__` ; la casse du nom est libre.

@@ -134,7 +134,11 @@ impl App {
                 self.render_pages("downloads");
             }
             "dl-genre" | "dl-cherche" => {
-                if msg.a == "dl-genre" { self.dl_view.0 = v.into() } else { self.dl_view.1 = v.into() }
+                if msg.a == "dl-genre" {
+                    self.dl_view.0 = v.into()
+                } else {
+                    self.dl_view.1 = v.into()
+                }
                 self.patch_tab(from, "dl-finis", &downloads::finished(&self.store.downloads, &self.dl_view));
             }
             "dl-dernier" => {
@@ -218,13 +222,16 @@ impl App {
                 self.save();
                 _ = self.store.flush();
                 self.frozen = true;
-                background(move || archive::copy_back(data_dir(), when, now()), |app, done| match done {
-                    Ok(()) => app.relaunch(),
-                    Err(error) => {
-                        app.frozen = false;
-                        app.update_settings(&[("retour-sauvegarde", view::esc(&error))]);
-                    }
-                });
+                background(
+                    move || archive::copy_back(data_dir(), when, now()),
+                    |app, done| match done {
+                        Ok(()) => app.relaunch(),
+                        Err(error) => {
+                            app.frozen = false;
+                            app.update_settings(&[("retour-sauvegarde", view::esc(&error))]);
+                        }
+                    },
+                );
             }
             "restaurer-non" => {
                 self.restore = None;
@@ -364,7 +371,7 @@ impl App {
                 if name.is_empty() { String::new() } else { downloads_dir().join(name).to_string_lossy().into_owned() };
             host.run_file_dialog(
                 mode,
-                Some(&title.into()),
+                Some(&crate::langue::tr(title).into()),
                 Some(&name.as_str().into()),
                 Some(&mut CefStringList::new()), // `None` fait planter CEF, qui lit la liste sans la vérifier
                 Some(&mut Picked::new(purpose)),
@@ -408,33 +415,39 @@ impl App {
             }
             "restaurer" => {
                 self.update_settings(&[("retour-sauvegarde", "Vérification de la sauvegarde…".into())]);
-                background(move || archive::check(&path), |app, checked| {
-                    let html = match checked {
-                    Ok(plan) => {
-                        let html = format!(
-                            r#"Cette sauvegarde contient : {}. Elle remplacera vos données actuelles, puis Ferrox redémarrera. <span class="actions"><button class="btn fort" data-a="restaurer-oui">Remplacer</button><button class="btn" data-a="restaurer-non">Annuler</button></span>"#,
-                            view::esc(&plan.summary)
-                        );
-                        app.restore = Some(plan);
-                        html
-                    }
-                    Err(error) => view::esc(&error),
-                };
-                app.update_settings(&[("retour-sauvegarde", html)]);
-                });
+                background(
+                    move || archive::check(&path),
+                    |app, checked| {
+                        let html = match checked {
+                            Ok(plan) => {
+                                let html = format!(
+                                    r#"Cette sauvegarde contient : {}. Elle remplacera vos données actuelles, puis Ferrox redémarrera. <span class="actions"><button class="btn fort" data-a="restaurer-oui">Remplacer</button><button class="btn" data-a="restaurer-non">Annuler</button></span>"#,
+                                    view::esc(&plan.summary)
+                                );
+                                app.restore = Some(plan);
+                                html
+                            }
+                            Err(error) => view::esc(&error),
+                        };
+                        app.update_settings(&[("retour-sauvegarde", html)]);
+                    },
+                );
             }
             _ => {
                 self.update_settings(&[("retour-extension", "Installation en cours…".into())]);
-                background(move || ext::install(&path), |app, installed| {
-                    let answer = match installed {
-                        Ok(done) => {
-                            app.store.config.extensions.insert(done.dir, true);
-                            format!("{} est installée.", done.name)
-                        }
-                        Err(error) => error,
-                    };
-                    app.show_extensions(&answer);
-                });
+                background(
+                    move || ext::install(&path),
+                    |app, installed| {
+                        let answer = match installed {
+                            Ok(done) => {
+                                app.store.config.extensions.insert(done.dir, true);
+                                format!("{} est installée.", done.name)
+                            }
+                            Err(error) => error,
+                        };
+                        app.show_extensions(&answer);
+                    },
+                );
             }
         }
     }
@@ -557,7 +570,9 @@ impl App {
             .downloads
             .iter()
             .filter(|(d, _)| d.active() && !d.private)
-            .map(|(d, _)| (d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), d.percent()))
+            .map(|(d, _)| {
+                (d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), d.percent())
+            })
             .collect();
         if self.store.config.widgets.iter().any(|w| w.kind == "fichiers" && !w.off) {
             self.render_pages("newtab");
@@ -588,7 +603,8 @@ impl App {
         }
         self.fresh = true;
         self.save_soon();
-        if item.error != "Annulé" && !self.tabs.iter().any(|t| t.info.id == self.active && t.page() == Some("downloads"))
+        if item.error != "Annulé"
+            && !self.tabs.iter().any(|t| t.info.id == self.active && t.page() == Some("downloads"))
         {
             let name = item.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if failed {

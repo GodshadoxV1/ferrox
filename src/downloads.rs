@@ -57,7 +57,11 @@ fn duration(seconds: i64) -> String {
 
 /// Genres de fichiers : identifiant, nom (et dossier de rangement), extensions.
 pub const KINDS: [(&str, &str, &[&str]); 7] = [
-    ("images", "Images", &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico", "heic", "tif", "tiff", "psd"]),
+    (
+        "images",
+        "Images",
+        &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico", "heic", "tif", "tiff", "psd"],
+    ),
     ("videos", "Vidéos", &["mp4", "webm", "mkv", "mov", "avi", "m4v", "mpg", "mpeg", "wmv", "flv"]),
     ("musique", "Musique", &["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "wma", "aiff", "mid"]),
     (
@@ -252,13 +256,10 @@ mod tests {
 
     #[test]
     fn files_are_sorted_searched_and_failures_stand_out() {
-        assert_eq!(["a.PNG", "b.tar.gz", "c", "d.exe", "e.flac"].map(|p| kind(Path::new(p)).0), [
-            "images",
-            "archives",
-            "autres",
-            "programmes",
-            "musique"
-        ]);
+        assert_eq!(
+            ["a.PNG", "b.tar.gz", "c", "d.exe", "e.flac"].map(|p| kind(Path::new(p)).0),
+            ["images", "archives", "autres", "programmes", "musique"]
+        );
         let file = |path: &str, failed| Fetched {
             url: format!("https://site.fr/{path}"),
             path: path.into(),

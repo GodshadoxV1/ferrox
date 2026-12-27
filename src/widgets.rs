@@ -367,12 +367,17 @@ fn content(widget: &Widget, store: &Store, live: &Live, private: bool) -> String
         "calendrier" => focus::calendar(widget, &store.focus),
         "flux" => feed(widget, live),
         "fichiers" => files(store, live),
-        "batterie" => format!(r#"<h3>Batterie</h3><div class="batterie">{}<b>…</b><span></span></div>"#, icon("batterie")),
+        "batterie" => {
+            format!(r#"<h3>Batterie</h3><div class="batterie">{}<b>…</b><span></span></div>"#, icon("batterie"))
+        }
         "systeme" => system(live),
         "temps" => time(store, live),
         "lien" => {
             let (name, url) = (esc(widget.get("nom")), esc(widget.get("adresse")));
-            format!(r#"<button class="grand" data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{url}"{}>{name}</button>"#, if url.is_empty() { " disabled" } else { "" })
+            format!(
+                r#"<button class="grand" data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{url}"{}>{name}</button>"#,
+                if url.is_empty() { " disabled" } else { "" }
+            )
         }
         _ => String::new(),
     }
@@ -446,7 +451,8 @@ fn system(live: &Live) -> String {
 fn time(store: &Store, live: &Live) -> String {
     let list = diag::spent(store, live.day);
     let total: u32 = list.iter().map(|(_, minutes)| minutes).sum();
-    let mut out = format!(r#"<h3>Temps passé<small>{} aujourd’hui</small></h3><div class="defile">"#, focus::length(total));
+    let mut out =
+        format!(r#"<h3>Temps passé<small>{} aujourd’hui</small></h3><div class="defile">"#, focus::length(total));
     let most = list.first().map_or(1, |(_, minutes)| (*minutes).max(1));
     for (site, minutes) in list.into_iter().take(12) {
         _ = write!(

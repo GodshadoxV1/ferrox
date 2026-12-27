@@ -2,11 +2,10 @@
 
 use super::{App, Band, Ev, NEWTAB, Tab, emit, json, later, run_in_tab};
 use crate::{
-    ambiance,
-    homes,
-    diag,
+    ambiance, diag,
     downloads::Download,
     focus::Phase,
+    homes,
     meteo::{self, Weather},
     nav, net,
     rss::{self, Feed},
@@ -463,8 +462,12 @@ impl App {
     }
 
     pub(super) fn measure(&mut self) {
-        let tabs: Vec<(i32, u32)> =
-            self.tabs.iter().chain(&self.docked).filter_map(|t| t.browser.as_ref().map(|b| (b.identifier(), t.info.id))).collect();
+        let tabs: Vec<(i32, u32)> = self
+            .tabs
+            .iter()
+            .chain(&self.docked)
+            .filter_map(|t| t.browser.as_ref().map(|b| (b.identifier(), t.info.id)))
+            .collect();
         if self.manager.is_none() {
             self.manager = task_manager_get();
         }

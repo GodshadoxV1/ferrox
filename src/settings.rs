@@ -3,12 +3,12 @@
 //! Chaque commande de ces pages agit : rien n'y est décoratif, et ce que Ferrox ne sait pas faire est dit.
 
 use crate::{
-    profiles::Profile,
     ext::Extension,
     import::{PARTS, Preview, Source},
     keys,
     modules::{self, MODULES},
     nav,
+    profiles::Profile,
     store::{Config, Store, Theme, Wall},
     vault::{KEEPER, Vault},
     view::{BRAND, TOOLS, esc, icon, page_head},
@@ -409,31 +409,30 @@ fn wallpaper_section(config: &Config) -> String {
             ),
         ));
     }
-    let mut turn = vec![
-        setting(
-            "Changer de fond",
-            "",
-            &select(
-                "regler:wall_every",
-                &config.wall_every,
-                &[
-                    ("non", "Jamais"),
-                    ("onglet", "À chaque nouvel onglet"),
-                    ("15", "Toutes les 15 min"),
-                    ("60", "Toutes les heures"),
-                    ("1440", "Chaque jour"),
-                    ("moments", "Selon le moment de la journée"),
-                ],
-            ),
+    let mut turn = vec![setting(
+        "Changer de fond",
+        "",
+        &select(
+            "regler:wall_every",
+            &config.wall_every,
+            &[
+                ("non", "Jamais"),
+                ("onglet", "À chaque nouvel onglet"),
+                ("15", "Toutes les 15 min"),
+                ("60", "Toutes les heures"),
+                ("1440", "Chaque jour"),
+                ("moments", "Selon le moment de la journée"),
+            ],
         ),
-    ];
+    )];
     if config.wall_every == "moments" {
         let mut from = vec![("", "Ne rien changer")];
         from.extend(albums(config).into_iter().map(|a| (a, a)));
         from.push(("favoris", "Favoris"));
-        for (n, name) in ["Matin, de 6 h à 12 h", "Après-midi, de 12 h à 18 h", "Soir, de 18 h à 22 h", "Nuit, de 22 h à 6 h"]
-            .into_iter()
-            .enumerate()
+        for (n, name) in
+            ["Matin, de 6 h à 12 h", "Après-midi, de 12 h à 18 h", "Soir, de 18 h à 22 h", "Nuit, de 22 h à 6 h"]
+                .into_iter()
+                .enumerate()
         {
             turn.push(setting(name, "", &select(&format!("regler:wall_moment{n}"), &config.wall_moments[n], &from)));
         }
@@ -451,7 +450,12 @@ fn wallpaper_section(config: &Config) -> String {
     card(
         "Bibliothèque",
         "Image, GIF ou WebP animé, vidéo WebM, MP4 ou MOV, jusqu’à 1 Go. Les vidéos H.264 sont converties une fois pour toutes : gardez cette page ouverte pendant ce temps.",
-        &(import + &setting("Ramener les images géantes à la 4K", "Une photo de 50 mégapixels occupe 200 Mo de mémoire, pour le même résultat à l’écran.", &check("wall_shrink", config.wall_shrink))),
+        &(import
+            + &setting(
+                "Ramener les images géantes à la 4K",
+                "Une photo de 50 mégapixels occupe 200 Mo de mémoire, pour le même résultat à l’écran.",
+                &check("wall_shrink", config.wall_shrink),
+            )),
     ) + &card("Son affichage", "Sur la page Nouvel onglet", &rows.concat())
         + &card("Défilement", "", &turn.concat())
 }
@@ -496,8 +500,16 @@ fn homes_card(config: &Config) -> String {
             } else {
                 format!(r#"<button class="btn" data-a="page-choix" data-id="{id}">Afficher</button>"#)
             },
-            setting("Nom", "", &format!(r#"<input class="champ" data-c="page:{id}:nom" value="{}" maxlength="30">"#, esc(&home.name))),
-            setting("Couleurs", "Pour cette page seulement.", &select(&format!("page:{id}:theme"), &home.theme, &themes)),
+            setting(
+                "Nom",
+                "",
+                &format!(r#"<input class="champ" data-c="page:{id}:nom" value="{}" maxlength="30">"#, esc(&home.name))
+            ),
+            setting(
+                "Couleurs",
+                "Pour cette page seulement.",
+                &select(&format!("page:{id}:theme"), &home.theme, &themes)
+            ),
             setting(
                 "Afficher d’elle-même",
                 "De telle heure à telle heure. Deux heures égales : jamais.",
@@ -561,7 +573,8 @@ fn widgets_section(config: &Config) -> String {
     saved += r#"</div><div class="actions"><input id="disposition-nom" class="champ" placeholder="Nom de la disposition" aria-label="Nom de la disposition" maxlength="40"><button class="btn" data-a="disposition-plus" data-lit="disposition-nom">Enregistrer l’actuelle</button><button class="btn" data-a="widgets-defaire">Annuler le dernier changement</button></div>"#;
     let move_all =
         r#"<div class="actions"><button class="btn fort" data-edition>Déplacer et redimensionner</button></div>"#;
-    homes_card(config) + &card("Sur votre page", "Dépliez un widget pour le régler.", &(list + move_all))
+    homes_card(config)
+        + &card("Sur votre page", "Dépliez un widget pour le régler.", &(list + move_all))
         + &card("Ajouter", "", &add)
         + &card(
             "Dispositions",
@@ -644,6 +657,17 @@ fn engine_form(id: &str, name: &str, key: &str, url: &str) -> String {
     )
 }
 
+/// Les deux langues dans l'intitulé : il faut pouvoir le lire pour en changer.
+fn language(config: &Config) -> String {
+    choice(
+        "Langue de Ferrox · Language",
+        "Les textes de Chromium, comme certains messages d’erreur, suivent au prochain démarrage.",
+        "language",
+        &config.language,
+        &[("fr", "Français"), ("en", "English")],
+    )
+}
+
 fn browsing_section(config: &Config) -> String {
     let start = [
         setting("Page d’accueil", "Vide : page Nouvel onglet.", &field("home", &config.home, "ferrox://newtab")),
@@ -658,10 +682,12 @@ fn browsing_section(config: &Config) -> String {
     );
     let languages = setting(
         "Langues demandées aux sites",
-        "Codes séparés par des virgules, la préférée en premier. Prend effet au prochain démarrage. L’interface de Ferrox, elle, n’existe qu’en français.",
+        "Codes séparés par des virgules, la préférée en premier. Prend effet au prochain démarrage.",
         &field("languages", &config.languages, "fr-FR, fr, en"),
     );
-    card("Démarrage", "", &start.concat()) + &card("Performance", "", &sleep) + &card("Langue", "", &languages)
+    card("Démarrage", "", &start.concat())
+        + &card("Performance", "", &sleep)
+        + &card("Langue", "", &(language(config) + &languages))
 }
 
 fn downloads_section(config: &Config, facts: &Facts) -> String {
@@ -822,13 +848,25 @@ fn profiles_card(facts: &Facts) -> String {
     let here = crate::profiles::current();
     for Profile { id, name, open } in &facts.profiles {
         let name = esc(name);
-        let state = if *id == here { "celui-ci" } else if *open { "ouvert" } else { "" };
+        let state = if *id == here {
+            "celui-ci"
+        } else if *open {
+            "ouvert"
+        } else {
+            ""
+        };
         let end = if *id == 0 || *open {
             String::new()
         } else {
-            format!(r#"<button class="btn" data-a="profil-moins" data-id="{id}" data-sur="Tout effacer ?">Supprimer</button>"#)
+            format!(
+                r#"<button class="btn" data-a="profil-moins" data-id="{id}" data-sur="Tout effacer ?">Supprimer</button>"#
+            )
         };
-        let enter = if *id == here { "" } else { &format!(r#"<button class="btn" data-a="profil" data-id="{id}">Ouvrir</button>"#) };
+        let enter = if *id == here {
+            ""
+        } else {
+            &format!(r#"<button class="btn" data-a="profil" data-id="{id}">Ouvrir</button>"#)
+        };
         _ = write!(
             rows,
             r#"<div class="profil"><input class="champ" data-c="profil-nom" data-id="{id}" value="{name}" maxlength="40" aria-label="Nom du profil"><small>{state}</small>{enter}<button class="btn" data-a="profil-double" data-id="{id}">Dupliquer</button>{end}</div>"#
@@ -975,8 +1013,16 @@ fn privacy_section(store: &Store, facts: &Facts) -> String {
         esc(&facts.list_said),
     );
     let leaving = [
-        setting("L’historique", "Avec les onglets fermés, les téléchargements et le temps passé.", &check("wipe_history", config.wipe_history)),
-        setting("Cookies, cache et données des sites", "Vous serez déconnecté partout à chaque fermeture. Vos extensions gardent leurs réglages.", &check("wipe_data", config.wipe_data)),
+        setting(
+            "L’historique",
+            "Avec les onglets fermés, les téléchargements et le temps passé.",
+            &check("wipe_history", config.wipe_history),
+        ),
+        setting(
+            "Cookies, cache et données des sites",
+            "Vous serez déconnecté partout à chaque fermeture. Vos extensions gardent leurs réglages.",
+            &check("wipe_data", config.wipe_data),
+        ),
     ];
     let clear =
         [action("Historique, cookies et cache", "Vous serez déconnecté des sites.", "Effacer", "hist-vider-oui")
@@ -994,7 +1040,11 @@ fn privacy_section(store: &Store, facts: &Facts) -> String {
             "L’adresse d’une liste de domaines publiée par quelqu’un en qui vous avez confiance, relue chaque semaine. Ferrox n’en fournit aucune et ne comprend que les domaines entiers, pas toutes les règles d’EasyList.",
             &list,
         )
-        + &card("Effacer à la fermeture", "Après un arrêt brutal, l’effacement attend la fermeture suivante.", &leaving.concat())
+        + &card(
+            "Effacer à la fermeture",
+            "Après un arrêt brutal, l’effacement attend la fermeture suivante.",
+            &leaving.concat(),
+        )
         + &card("Effacer maintenant", "", &clear.concat())
 }
 
@@ -1007,10 +1057,7 @@ pub fn extension_list(facts: &Facts, config: &Config) -> String {
             if file.is_empty() || !running {
                 return String::new();
             }
-            format!(
-                r#"<button class="btn" data-a="{act}" data-v="{}">{label}</button>"#,
-                esc(&extension.url(file))
-            )
+            format!(r#"<button class="btn" data-a="{act}" data-v="{}">{label}</button>"#, esc(&extension.url(file)))
         };
         let wants: String = extension.wants.iter().take(12).map(|w| format!("<li>{}</li>", esc(w))).collect();
         _ = write!(
@@ -1200,7 +1247,8 @@ pub fn welcome(store: &Store, facts: &Facts) -> String {
         (
             "Apparence",
             card("Un style de départ", "", &format!(r#"<div class="modules">{}</div>"#, module_grid(config)))
-                + &mode_card(config),
+                + &mode_card(config)
+                + &card("Langue", "", &language(config)),
         ),
         (
             "Recherche",

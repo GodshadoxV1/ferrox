@@ -1,14 +1,15 @@
 //! Rappels de CEF. Ils ne touchent jamais à l'état : ils le décrivent par des événements
 //! ([`Ev`]) que la boucle de `app` traite un par un, sans réentrance possible.
 
+use crate::langue::tr;
 use crate::{
-    app::{Ev, FIRST_TAB, Offer, SIDE, PANEL_W, SIDE_W, TOP, TOP_H, closed_now, emit, later, pump},
+    app::{Ev, FIRST_TAB, Offer, PANEL_W, SIDE, SIDE_W, TOP, TOP_H, closed_now, emit, later, pump},
+    downloads::{DlState, Download},
     keys,
     prism::Order,
     scheme::{CONFIG, text},
     shield,
     store::{downloads_dir, unique_path},
-    downloads::{DlState, Download},
     view::{MAC, PAGES},
 };
 use cef::{rc::*, *};
@@ -681,12 +682,12 @@ wrap_context_menu_handler! {
             }
             let mut items: Vec<(i32, String)> = Vec::new();
             if !text(&params.link_url()).is_empty() {
-                items.push((M_LINK_TAB, "Ouvrir le lien dans un nouvel onglet".into()));
-                items.push((M_LINK_COPY, "Copier l’adresse du lien".into()));
+                items.push((M_LINK_TAB, tr("Ouvrir le lien dans un nouvel onglet").into()));
+                items.push((M_LINK_COPY, tr("Copier l’adresse du lien").into()));
             }
             if params.has_image_contents() != 0 {
-                items.push((M_IMAGE_TAB, "Ouvrir l’image dans un nouvel onglet".into()));
-                items.push((M_IMAGE_SAVE, "Enregistrer l’image".into()));
+                items.push((M_IMAGE_TAB, tr("Ouvrir l’image dans un nouvel onglet").into()));
+                items.push((M_IMAGE_SAVE, tr("Enregistrer l’image").into()));
             }
             let selected = text(&params.selection_text());
             if !selected.trim().is_empty() {
@@ -694,7 +695,7 @@ wrap_context_menu_handler! {
                 if short.len() < selected.trim().len() {
                     short.push('…');
                 }
-                items.push((M_SEARCH, format!("Rechercher « {} »", short.replace('&', "&&"))));
+                items.push((M_SEARCH, tr("Rechercher « {} »").replace("{}", &short.replace('&', "&&"))));
             }
             let count = items.len();
             for (index, (id, label)) in items.into_iter().enumerate() {
@@ -704,7 +705,7 @@ wrap_context_menu_handler! {
                 model.insert_separator_at(count);
             }
             model.add_separator();
-            model.add_item(M_INSPECT, Some(&"Inspecter".into()));
+            model.add_item(M_INSPECT, Some(&tr("Inspecter").into()));
         }
 
         fn on_context_menu_command(

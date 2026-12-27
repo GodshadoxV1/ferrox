@@ -623,6 +623,26 @@ await check("un site ne peut ni lire ni piloter l’interface", async () => {
   assert.ok((await targets()).some((t) => t.url === base + "/form"), "le site a pu ouvrir une page interne");
   assert.notEqual(await top(`getComputedStyle(document.documentElement).getPropertyValue("--barre")`), "#2e3440");
 });
+await check("anglais : tout l’écran change, sauf le contenu du Web, puis retour au français", async () => {
+  const SET = "ferrox://settings", BAR = "ferrox://haut";
+  await act("page:settings");
+  await until("réglages", () => js(SET, `!!document.querySelector("#contenu h2")`));
+  await act("regler:language", { v: "en" });
+  await until("anglais", () => js(SET, `document.documentElement.lang === "en" && document.querySelector("[data-rubrique=confidentialite]")?.textContent.trim() === "Privacy"`));
+  await until("barre", () => js(BAR, `document.getElementById("url")?.placeholder === "Search or enter an address" && !!document.querySelector("[data-a=menu]")`));
+  // Rien d'accentué ne doit rester, hors noms propres.
+  const left = JSON.parse(await js(SET, `(() => { const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) { const node = walk.currentNode; if (!node.parentElement.closest("script, textarea, .chemin") && /[à-ÿÀ-Ü«»]| [:;?!]/.test(node.nodeValue)) out.push(node.nodeValue.trim()); }
+    return JSON.stringify(out); })()`));
+  assert.deepEqual(left.filter((t) => !["Français", "Rosé Pine"].includes(t)), []);
+  assert.equal(await js(SET, `(async () => { const box = document.createElement("p"); box.innerHTML = '<span class="titre">Historique</span>|<span>Historique</span>|<span>3 onglets</span>';
+    document.body.append(box); await 0; const text = box.textContent; box.remove(); return text; })()`), "Historique|History|3 tabs");
+  await act("regler:language", { v: "fr" });
+  await until("français", () => js(SET, `document.querySelector("[data-rubrique=confidentialite]")?.textContent.trim() === "Confidentialité"`));
+  await until("barre", () => js(BAR, `document.getElementById("url")?.placeholder === "Rechercher ou saisir une adresse"`));
+  await act("fermer-actif");
+});
+
 await check("nouvel onglet : le bouton loupe lance la recherche", async () => {
   await act("nouveau");
   await until("champ", () => js("ferrox://newtab", `!!document.querySelector("#chercher")`));

@@ -388,7 +388,9 @@ mod tests {
     #[test]
     fn dates_are_checked_and_sorted() {
         let mut focus = Focus::default();
-        for (day, text) in [("2027-01-02", "b"), ("2026-12-31", "a"), ("hier", "x"), ("2026-12-31", " "), ("2026-1-311", "x")] {
+        for (day, text) in
+            [("2027-01-02", "b"), ("2026-12-31", "a"), ("hier", "x"), ("2026-12-31", " "), ("2026-1-311", "x")]
+        {
             focus.add_event(day, text);
         }
         assert_eq!(focus.events.iter().map(|e| e.text.as_str()).collect::<String>(), "ab");

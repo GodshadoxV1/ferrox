@@ -2,8 +2,7 @@
 
 use crate::{
     focus::Focus,
-    homes, keys, modules,
-    profiles,
+    homes, keys, modules, profiles,
     shield::{Counts, Rule},
     widgets::{self, Layout, Widget},
 };
@@ -248,6 +247,8 @@ pub struct Config {
     /// Confier les téléchargements à Prism quand il est ouvert.
     pub prism: bool,
     pub native_frame: bool,
+    /// Langue de l'interface : `fr` ou `en`.
+    pub language: String,
     pub languages: String,
     pub block_trackers: bool,
     pub block_cookies: bool,
@@ -384,6 +385,7 @@ impl Default for Config {
             download_dir: String::new(),
             prism: false,
             native_frame: false,
+            language: "fr".into(),
             languages: "fr-FR, fr, en-US, en".into(),
             block_trackers: true,
             block_cookies: false,
@@ -967,7 +969,8 @@ mod tests {
         fs::write(dir.join("favoris.corrompu"), "ancienne copie").unwrap();
         fs::write(dir.join("favoris.json"), b"[{\"url\":\"https://a.fr/\",\"title\":\"\xe9\"}]").unwrap();
         Store::load(&dir);
-        let kept = fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains("corrompu"));
+        let kept =
+            fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains("corrompu"));
         assert_eq!(kept.count(), 2);
         assert_eq!(fs::read_to_string(dir.join("favoris.corrompu")).unwrap(), "ancienne copie");
         fs::remove_dir_all(dir).unwrap();

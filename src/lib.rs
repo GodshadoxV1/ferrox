@@ -13,6 +13,7 @@ mod handlers;
 mod homes;
 mod import;
 mod keys;
+mod langue;
 #[cfg(target_os = "macos")]
 mod mac;
 mod meteo;
@@ -113,7 +114,7 @@ pub fn run(args: &Args, sandbox_info: *mut u8) -> i32 {
     let settings = Settings {
         root_cache_path: profile.as_ref().into(),
         cache_path: profile.as_ref().into(),
-        locale: "fr".into(),
+        locale: if langue::english() { "en-US" } else { "fr" }.into(),
         accept_language_list: languages.as_str().into(),
         persist_session_cookies: 1,
         log_severity: LogSeverity::ERROR,

@@ -2,10 +2,9 @@
 
 use super::{App, Popup, Shown, Tab, TabInfo};
 use crate::{
-    ext,
-    profiles,
+    ext, profiles,
     scheme::Msg,
-    store::{base_dir, Group, SavedTab, Space},
+    store::{Group, SavedTab, Space, base_dir},
     view::{self, Menu},
 };
 use cef::*;
@@ -14,7 +13,8 @@ impl App {
     pub(super) fn tab_message(&mut self, browser: i32, msg: &Msg) -> bool {
         let id = msg.id;
         match msg.a.as_str() {
-            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-panneaux" | "menu-extensions" | "menu-lecteurs" | "menu-onglet" | "menu-groupe" => {
+            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-panneaux" | "menu-extensions"
+            | "menu-lecteurs" | "menu-onglet" | "menu-groupe" => {
                 let shown = match msg.a.as_str() {
                     "menu" => Shown::Main,
                     "menu-espaces" => Shown::Spaces,

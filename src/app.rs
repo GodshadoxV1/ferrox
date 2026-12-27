@@ -13,7 +13,7 @@ use crate::{
     downloads::Download,
     engine, ext,
     focus::Phase,
-    handlers::{FULLSCREEN, MENU, Dock, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
+    handlers::{Dock, FULLSCREEN, MENU, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
     homes,
     import::{self, Found, Preview},
     keys::NUMBERS,
@@ -24,7 +24,7 @@ use crate::{
     scheme::{CONFIG, Factory, Msg, SCHEME, text},
     settings::{self, Facts},
     shield,
-    store::{base_dir, Closed, Engine, Group, Kept, Link, SavedTab, Space, Store, Theme, data_dir, now, rgb},
+    store::{Closed, Engine, Group, Kept, Link, SavedTab, Space, Store, Theme, base_dir, data_dir, now, rgb},
     vault::Vault,
     view::{self, Bar, Player, TabInfo},
     widgets::{Live, Widget},
@@ -184,6 +184,7 @@ static RELAUNCH: AtomicBool = AtomicBool::new(false);
 pub fn start() {
     let store = Store::load(data_dir());
     CONFIG.write().expect("réglages").clone_from(&store.config);
+    crate::langue::set(&store.config.language);
     _ = LOADED.set(ext::enabled(&store.config.extensions));
     thread::spawn(|| {
         if let Err(error) = archive::copy_day(data_dir(), now(), false) {
@@ -342,11 +343,17 @@ impl Tab {
 
     /// Commande DevTools. `done` ne vient jamais si la page est figée ou se ferme, ni si une autre part avant sa
     /// réponse : la dernière demande l'emporte.
-    fn ask(&mut self, method: &str, params: serde_json::Value, done: impl FnOnce(&mut App, serde_json::Value) + Send + 'static) {
+    fn ask(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        done: impl FnOnce(&mut App, serde_json::Value) + Send + 'static,
+    ) {
         let Some(host) = self.browser.as_ref().and_then(ImplBrowser::host) else { return };
         let call = Arc::new(AtomicI32::new(-1));
         let answer: Answered = Box::new(done);
-        self.probe = host.add_dev_tools_message_observer(Some(&mut Probe::new(call.clone(), Arc::new(Mutex::new(Some(answer))))));
+        self.probe = host
+            .add_dev_tools_message_observer(Some(&mut Probe::new(call.clone(), Arc::new(Mutex::new(Some(answer))))));
         let text = CefString::from(params.to_string().as_str());
         let mut params = parse_json(Some(&text), JsonParserOptions::default()).and_then(|v| v.dictionary());
         call.store(host.execute_dev_tools_method(0, Some(&method.into()), params.as_mut()), Relaxed);
@@ -839,7 +846,11 @@ impl App {
     /// Retient la réponse, sauf pour un partage d'écran, à redemander chaque fois.
     fn remember_answer(&mut self, tab: u32, origin: &str, wants: String, yes: bool) {
         let once = self.once.iter().any(|(t, o)| *t == tab && o == origin);
-        if !once && self.tab(tab).is_some_and(|t| !t.info.private) && !wants.contains("écran") && !wants.contains("son de") {
+        if !once
+            && self.tab(tab).is_some_and(|t| !t.info.private)
+            && !wants.contains("écran")
+            && !wants.contains("son de")
+        {
             self.store.config.sites.entry(origin.trim_end_matches('/').into()).or_default().insert(wants, yes);
             self.save_soon();
         }
@@ -1304,7 +1315,12 @@ impl App {
         let active = self.active;
         let idle = |t: &&mut Tab| {
             let awake = self.store.config.rules.get(shield::site(&t.info.url)).is_some_and(|r| r.awake);
-            t.info.id != active && !t.info.loading && !t.capture && !t.info.private && !awake && t.used.elapsed() >= limit
+            t.info.id != active
+                && !t.info.loading
+                && !t.capture
+                && !t.info.private
+                && !awake
+                && t.used.elapsed() >= limit
         };
         for tab in self.tabs.iter_mut().filter(idle) {
             let id = tab.info.id;
@@ -1927,6 +1943,9 @@ impl App {
                     }
                     if id == TOP {
                         self.show_url(true);
+                        if self.live.playing {
+                            self.play(false); // barre rechargée par un changement de langue
+                        }
                         if self.current().is_some_and(|t| t.info.shown_url().is_empty()) {
                             self.top.focus("url");
                         }
@@ -2612,7 +2631,8 @@ impl App {
                 return app.say("alert", "Cette page n’a pas pu être capturée.", None);
             }
             // Chromium ne sait pas dessiner une image plus haute.
-            let clip = serde_json::json!({ "x": 0, "y": 0, "width": width, "height": height.min(16_000.0), "scale": 1 });
+            let clip =
+                serde_json::json!({ "x": 0, "y": 0, "width": width, "height": height.min(16_000.0), "scale": 1 });
             take(app, Some(clip));
         });
     }
@@ -2638,7 +2658,9 @@ impl App {
     /// Recopie les notes partout où elles sont affichées, sauf, pendant la frappe, là où l'on écrit.
     fn share_notes(&self, typing: bool) {
         let notes = json(&self.store.focus.notes);
-        let script = format!(r##"for (const n of document.querySelectorAll("#notes")) if (!{typing} || !document.hasFocus() || n !== document.activeElement) n.value = {notes}"##);
+        let script = format!(
+            r##"for (const n of document.querySelectorAll("#notes")) if (!{typing} || !document.hasFocus() || n !== document.activeElement) n.value = {notes}"##
+        );
         for tab in self.tabs.iter().chain(&self.docked).filter(|t| matches!(t.page(), Some("newtab" | "notes"))) {
             run_in_tab(tab, &script);
         }
@@ -2684,7 +2706,8 @@ impl App {
             return;
         }
         if !url.starts_with("https://") {
-            self.list_said = "Seule une adresse https est acceptée : une liste modifiée en chemin bloquerait n’importe quoi.".into();
+            self.list_said =
+                "Seule une adresse https est acceptée : une liste modifiée en chemin bloquerait n’importe quoi.".into();
             return self.render_settings();
         }
         self.store.config.list_when = now();
@@ -2811,6 +2834,7 @@ impl App {
             "css" => config.css = value.into(),
             "engine" => config.engine = value.into(),
             "home" => config.home = value.trim().into(),
+            "language" => config.language = value.into(),
             "languages" => config.languages = value.trim().into(),
             "focus_sites" => config.focus_sites = value.chars().take(10_000).collect(),
             "wall_every" => config.wall_every = value.into(),
@@ -2860,7 +2884,19 @@ impl App {
         match key {
             "block_cookies" | "do_not_track" => self.apply_prefs(),
             "focus_block" | "focus_sites" => self.follow_focus(),
+            "language" => self.change_language(),
             _ => {}
+        }
+    }
+
+    /// Les textes français d'origine ne sont plus dans les pages : elles se rechargent.
+    fn change_language(&mut self) {
+        crate::langue::set(&self.store.config.language);
+        run(self.top.browser.as_ref(), "location.reload()");
+        run(self.side.browser.as_ref(), "location.reload()");
+        run(self.pop.browser.as_ref(), "location.reload()");
+        for tab in self.tabs.iter().chain(&self.docked).filter(|t| t.page().is_some_and(is_page)) {
+            run_in_tab(tab, "location.reload()");
         }
     }
 

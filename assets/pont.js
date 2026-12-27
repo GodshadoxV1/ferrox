@@ -2,6 +2,7 @@
 // et renvoie les gestes de l'utilisateur, rien d'autre.
 (() => {
   const $ = (id) => document.getElementById(id);
+  const LANG = document.documentElement.lang === "en" ? "en-GB" : "fr-FR";
   const token = document.documentElement.dataset.jeton;
   let queue = Promise.resolve();
   const send = (a, more) => {
@@ -61,12 +62,12 @@
       if (inside !== list) { list = inside; last = undefined; }
       const when = new Date(el.dataset.t * 1000), day = when.toDateString();
       el.removeAttribute("data-t");
-      el.textContent = when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      el.textContent = when.toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
       if (day === last) continue;
       last = day;
       const title = document.createElement("h2");
       title.textContent = day === now.toDateString() ? "Aujourd’hui" : day === yesterday.toDateString() ? "Hier"
-        : when.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+        : when.toLocaleDateString(LANG, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
       el.closest(".element").before(title);
     }
   };
@@ -83,6 +84,7 @@
       const scroll = el.querySelector(".rubriques")?.scrollTop;
       el._html = html;
       el.innerHTML = html;
+      window.traduire?.(el); // tout de suite : la recherche lit le texte affiché
       for (const name of open) if ($(name)) $(name).open = true;
       if (scroll) el.querySelector(".rubriques").scrollTop = scroll;
       if (focus) $(focus)?.focus();

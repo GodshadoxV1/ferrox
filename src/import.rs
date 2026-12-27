@@ -112,15 +112,20 @@ pub fn sources() -> Vec<Source> {
         )
     };
     let Some(base) = base else { return Vec::new() };
-    let mut all: Vec<Source> =
-        ["Chrome", "Brave", "Edge"].iter().zip(folders).flat_map(|(name, dir)| profiles(name, &base.join(dir))).collect();
+    let mut all: Vec<Source> = ["Chrome", "Brave", "Edge"]
+        .iter()
+        .zip(folders)
+        .flat_map(|(name, dir)| profiles(name, &base.join(dir)))
+        .collect();
     let roots = if cfg!(target_os = "macos") {
         vec![base.join("Firefox/Profiles")]
     } else if cfg!(target_os = "windows") {
         env("APPDATA").map(|dir| dir.join("Mozilla/Firefox/Profiles")).into_iter().collect()
     } else {
         let home = env("HOME").unwrap_or_default();
-        [".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox"].map(|d| home.join(d)).into()
+        [".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox"]
+            .map(|d| home.join(d))
+            .into()
     };
     all.extend(roots.iter().flat_map(|root| firefox(root)));
     all
@@ -220,7 +225,10 @@ fn places(path: &Path) -> rusqlite::Result<Found> {
     let mut query = base.prepare("SELECT id, parent, title, guid FROM moz_bookmarks WHERE type = 2")?;
     let rows = query.query_map([], |row| {
         let title = row.get::<_, Option<String>>(2)?.unwrap_or_default();
-        Ok((row.get::<_, i64>(0)?, (row.get::<_, i64>(1)?, title, row.get::<_, Option<String>>(3)?.unwrap_or_default())))
+        Ok((
+            row.get::<_, i64>(0)?,
+            (row.get::<_, i64>(1)?, title, row.get::<_, Option<String>>(3)?.unwrap_or_default()),
+        ))
     })?;
     let folders: HashMap<i64, (i64, String, String)> = rows.collect::<Result<_, _>>()?;
     let folder = |mut id: i64| -> Option<String> {

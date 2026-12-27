@@ -158,7 +158,9 @@ mod tests {
 
     #[test]
     fn broken_feeds_say_so() {
-        for body in ["", "<html>rien</html>", "<item", "<item>", "<item><link>", "é<item é", "<item><title>&#xD800;&&;</item>"] {
+        for body in
+            ["", "<html>rien</html>", "<item", "<item>", "<item><link>", "é<item é", "<item><title>&#xD800;&&;</item>"]
+        {
             assert!(!parse(body.as_bytes()).error.is_empty(), "{body}");
         }
     }

@@ -132,11 +132,11 @@ fn menu_bar(mtm: MainThreadMarker) -> Retained<NSMenu> {
     ];
     let bar = NSMenu::new(mtm);
     for (title, entries) in menus {
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(crate::langue::tr(title)));
         for &(label, action, key, modifiers) in entries {
             let item = unsafe {
                 menu.addItemWithTitle_action_keyEquivalent(
-                    &NSString::from_str(label),
+                    &NSString::from_str(crate::langue::tr(label)),
                     Some(action),
                     &NSString::from_str(key),
                 )

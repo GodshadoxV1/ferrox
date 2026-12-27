@@ -2,6 +2,7 @@
 // Page Nouvel onglet : ce qui dépend de l'heure locale, le fond, et l'éditeur de la grille.
 (() => {
   const F = window.F, root = document.documentElement, $ = (id) => document.getElementById(id);
+  const LANG = root.lang === "en" ? "en-GB" : "fr-FR";
   const page = $("contenu"), COLS = 24, ROWS = 16;
   const all = (selector) => page.querySelectorAll(selector);
 
@@ -11,8 +12,8 @@
     const key = zone + JSON.stringify(options);
     if (!formats.has(key)) {
       let made;
-      try { made = new Intl.DateTimeFormat("fr-FR", { ...options, timeZone: zone || undefined }); }
-      catch { made = new Intl.DateTimeFormat("fr-FR", options); } // fuseau inconnu : celui de l'ordinateur
+      try { made = new Intl.DateTimeFormat(LANG, { ...options, timeZone: zone || undefined }); }
+      catch { made = new Intl.DateTimeFormat(LANG, options); } // fuseau inconnu : celui de l'ordinateur
       formats.set(key, made);
     }
     return formats.get(key);
@@ -52,7 +53,6 @@
     }
   };
   const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000), luck = Math.random();
-  const LANG = root.lang === "en" ? "en-GB" : "fr-FR";
   const iso = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
   // Décalage en mois de chaque calendrier : il survit au rendu suivant.
   const months = new Map();
@@ -93,7 +93,7 @@
     }
   };
   const fill = () => {
-    for (const el of all("[data-jour]")) el.textContent = new Date(`${el.dataset.jour}T12:00`).toLocaleDateString("fr-FR", { weekday: "short" });
+    for (const el of all("[data-jour]")) el.textContent = new Date(`${el.dataset.jour}T12:00`).toLocaleDateString(LANG, { weekday: "short" });
     for (const el of all(".messages")) {
       const lines = [...el.children];
       const chosen = el.dataset.ordre === "jour" ? today % lines.length : Math.floor(luck * lines.length);
@@ -110,7 +110,7 @@
         const day = new Date();
         day.setDate(day.getDate() - 6 + n);
         const own = log.filter(([end]) => new Date(end * 1000).toDateString() === day.toDateString());
-        return { name: day.toLocaleDateString("fr-FR", { weekday: "short" }), count: own.length, minutes: own.reduce((sum, e) => sum + e[1], 0) };
+        return { name: day.toLocaleDateString(LANG, { weekday: "short" }), count: own.length, minutes: own.reduce((sum, e) => sum + e[1], 0) };
       });
       const length = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${two(m % 60)}`);
       const top = Math.max(goal, 1, ...days.map((d) => d.minutes)), last = days[6];
