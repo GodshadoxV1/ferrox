@@ -169,8 +169,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .choix label:hover span { color: var(--texte); }
 .choix input:checked + span { background: var(--accent); color: var(--sur-accent); }
 .choix input:focus-visible + span { outline: 2px solid var(--texte); outline-offset: 1px; }
-span.btn { display: grid; place-items: center; border-radius: var(--petit); }
-span.btn:focus-within { outline: 2px solid var(--accent); }
+label.btn { position: relative; display: grid; place-items: center; border-radius: var(--petit); }
+label.btn:focus-within { outline: 2px solid var(--accent); }
 .btn input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .champ { height: 34px; min-width: 210px; padding: 0 11px; background: var(--champ); border: 1px solid var(--trait); border-radius: var(--petit); user-select: text; }
 textarea { width: 100%; min-height: 120px; padding: 11px; background: var(--champ); border: 0; border-radius: var(--rayon); font-family: ui-monospace, Consolas, Menlo, monospace; resize: vertical; user-select: text; }

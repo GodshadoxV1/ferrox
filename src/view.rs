@@ -742,7 +742,8 @@ fn colors_section(config: &Config) -> String {
 }
 
 fn wallpaper_section(config: &Config) -> String {
-    let import = r#"<span class="btn large">Importer un fond d’écran<input type="file" accept="image/*,video/*,.mkv" data-i="fond" aria-label="Importer un fond d’écran"></span><p id="retour-fond" role="status"></p>"#;
+    // Pas d'attribut « accept » : selon le système, la boîte cachait les vidéos, ou tous les fichiers.
+    let import = r#"<label class="btn large">Importer un fond d’écran<input type="file" data-i="fond"></label><p id="retour-fond" role="status"></p>"#;
     let rows = [
         setting("Afficher le fond d’écran", "", &check("wallpaper", config.wallpaper)),
         setting(
@@ -872,7 +873,7 @@ fn import_section(sources: &[Source]) -> String {
         })
         .collect();
     let none = "<p>Ni Chrome, ni Brave, ni Edge n’a été trouvé sur cet ordinateur.</p>";
-    let file = r#"<span class="btn">Parcourir…<input type="file" multiple accept=".html,.htm,.json" data-i="import-fichier"></span>"#;
+    let file = r#"<label class="btn">Parcourir…<input type="file" multiple data-i="import-fichier"></label>"#;
     let rows = format!(
         r#"<p id="retour-import" role="status"></p>{}{}"#,
         if found.is_empty() { none } else { &found },

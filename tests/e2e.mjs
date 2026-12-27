@@ -194,6 +194,12 @@ const pick = (selector, name, type, bytes) => js(SET, `(() => {
     d.items.add(new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
     i.files = d.files; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
 const FOND = '[data-i="fond"]';
+await check("les boutons d’import ouvrent bien le choix de fichier", async () => {
+  for (const name of ["fond", "import-fichier"]) {
+    assert.ok(await js(SET, `(() => { const i = document.querySelector('[data-i="${name}"]'); let asked = false;
+      i.addEventListener("click", (e) => { e.preventDefault(); asked = true; }, { once: true }); i.closest(".btn").click(); return asked; })()`), name);
+  }
+});
 const stored = () => existsSync(join(data, "fond")) ? readFileSync(join(data, "fond")) : Buffer.alloc(0);
 await check("fond d’écran : image animée, puis vidéo H.264 convertie et lue en boucle", async () => {
   // GIF 1×1 de deux images.
