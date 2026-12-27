@@ -9,7 +9,8 @@ pub use home::closed_now;
 
 use crate::{
     archive::Restore,
-    ext,
+    downloads::Download,
+    engine, ext,
     focus::Phase,
     handlers::{FULLSCREEN, MENU, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
     import::{self, Found, Preview},
@@ -21,9 +22,9 @@ use crate::{
     scheme::{CONFIG, Factory, Msg, SCHEME, text},
     settings::{self, Facts},
     shield,
-    store::{Engine, Group, Link, Space, Store, Theme, data_dir, now, rgb},
+    store::{Closed, Engine, Group, Link, Space, Store, Theme, data_dir, now, rgb},
     vault::Vault,
-    view::{self, Bar, Download, TabInfo},
+    view::{self, Bar, TabInfo},
     widgets::{Live, Widget},
 };
 use cef::{rc::*, *};
@@ -36,8 +37,12 @@ use std::{
         Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
     },
+    thread,
     time::{Duration, Instant},
 };
+
+/// Onglets fermés gardés d'une fois sur l'autre.
+const MAX_CLOSED: usize = 100;
 
 /// Identifiants réservés aux trois vues de l'interface ; les onglets commencent à [`FIRST_TAB`].
 pub const TOP: u32 = 1;
@@ -72,7 +77,7 @@ pub enum Ev {
     Focused(u32),
     Found(i32, i32),
     Suggested(String, Vec<String>),
-    Download(Download, Option<DownloadItemCallback>),
+    Download(u32, Download, Option<DownloadItemCallback>),
     Offer(u32, Offer),
     /// Réponse de Prism pour un téléchargement proposé.
     Handed(u32, Option<prism::Answer>),
@@ -87,7 +92,8 @@ pub enum Ev {
     Picked(&'static str, PathBuf),
     Reading(String),
     Examined(String, Result<Found, String>),
-    BackedUp(String),
+    /// Suite, sur le fil d'interface, d'un travail confié à [`background`].
+    Done(Box<dyn FnOnce(&mut App) + Send>),
     City(String, Vec<u8>),
     Weather(String, Weather),
     Timer,
@@ -100,6 +106,7 @@ pub enum Ev {
     DragRegions(Vec<DraggableRegion>),
     Relaunch(Vec<String>),
     Resized,
+    ToastOver(u32),
     Save,
     Tick,
     Idle(u32),
@@ -147,6 +154,17 @@ wrap_completion_callback! {
 fn later(event: Ev, milliseconds: u64) {
     let event = Arc::new(Mutex::new(Some(event)));
     post_delayed_task(ThreadId::UI, Some(&mut Later::new(event)), milliseconds as i64);
+}
+
+/// Fait un travail long hors du fil d'interface, puis en rend le résultat à l'application.
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut App, T) + Send + 'static,
+) {
+    thread::spawn(move || {
+        let result = work();
+        emit(Ev::Done(Box::new(move |app| then(app, result))));
+    });
 }
 
 /// Données lues avant Chromium, dont le démarrage dépend de certains réglages.
@@ -313,6 +331,8 @@ enum Band {
     Auth(u32, String, String, String, AuthCallback),
     /// Fin d'un minuteur : widget, phase finie, phase proposée.
     Phase(u32, Phase, Option<Phase>),
+    /// Moteur trop vieux pour être sûr.
+    Engine(String),
 }
 
 /// Menu affiché.
@@ -331,6 +351,8 @@ enum Popup {
     Closed,
     Suggestions,
     Menu,
+    /// Message qui passe : il cède la place à tout le reste.
+    Toast,
 }
 
 #[derive(Default)]
@@ -346,7 +368,7 @@ struct Omni {
     _request: Option<Urlrequest>,
 }
 
-struct App {
+pub(crate) struct App {
     store: Store,
     tabs: Vec<Tab>,
     active: u32,
@@ -364,7 +386,6 @@ struct App {
     bands: VecDeque<Band>,
     found: String,
     downloads: Vec<(Download, Option<DownloadItemCallback>)>,
-    closed: Vec<Link>,
     private: Option<RequestContext>,
     urls: Vec<String>,
     saving: bool,
@@ -403,6 +424,15 @@ struct App {
     restore: Option<Restore>,
     /// Les données viennent d'être remplacées sur le disque : ne plus rien y écrire.
     frozen: bool,
+    /// Profils d'autres navigateurs, cherchés hors du fil d'interface.
+    sources: Vec<import::Source>,
+    toast: String,
+    toasts: u32,
+    /// Genre de fichiers et recherche de la page des téléchargements.
+    dl_view: (String, String),
+    /// Réponse à « Chromium est-il à jour ? », et la requête, qui s'arrête si on la lâche.
+    engine_said: String,
+    engine_query: Option<Urlrequest>,
     vault: Option<Result<Vault, String>>,
     has_vault: bool,
     /// Compte dont le mot de passe est affiché.
@@ -434,7 +464,6 @@ impl App {
             bands: VecDeque::new(),
             found: String::new(),
             downloads: Vec::new(),
-            closed: Vec::new(),
             private: None,
             urls: Vec::new(),
             saving: false,
@@ -462,6 +491,12 @@ impl App {
             backup: (true, true),
             restore: None,
             frozen: false,
+            sources: Vec::new(),
+            toast: String::new(),
+            toasts: 0,
+            dl_view: Default::default(),
+            engine_said: String::new(),
+            engine_query: None,
             vault: None,
             has_vault: Vault::exists(),
             reveal: 0,
@@ -605,7 +640,7 @@ impl App {
                     self.show_suggestions();
                 }
             }
-            Ev::Download(item, callback) => self.download(item, callback),
+            Ev::Download(tab, item, callback) => self.download(tab, item, callback),
             Ev::Offer(tab, offer) => self.offer(tab, offer),
             Ev::Handed(id, answer) => self.handed(id, answer),
             Ev::Prism(state) => self.prism_state(state),
@@ -627,7 +662,7 @@ impl App {
             Ev::Picked(purpose, path) => self.picked(purpose, path),
             Ev::Reading(text) => self.import_say(&text),
             Ev::Examined(name, found) => self.examined(name, found),
-            Ev::BackedUp(text) => self.update_settings(&[("retour-sauvegarde", view::esc(&text))]),
+            Ev::Done(then) => then(self),
             Ev::City(city, body) => self.city(city, &body),
             Ev::Weather(city, weather) => self.weather(city, weather),
             Ev::Timer => self.timer(),
@@ -669,6 +704,11 @@ impl App {
                 }
             }
             Ev::Resized => self.close_popup(),
+            Ev::ToastOver(number) => {
+                if self.popup == Popup::Toast && self.toasts == number {
+                    self.close_popup();
+                }
+            }
             Ev::Save => {
                 self.saving = false;
                 self.save();
@@ -772,7 +812,8 @@ impl App {
     }
 
     fn restore(&mut self) {
-        let session = std::mem::take(&mut self.store.session);
+        let mut session = std::mem::take(&mut self.store.session);
+        self.store.session.closed = std::mem::take(&mut session.closed);
         if self.store.config.restore {
             for saved in &session.tabs {
                 let mut tab = Tab::new(NEXT_ID.fetch_add(1, Relaxed), &saved.url);
@@ -796,6 +837,10 @@ impl App {
         }
         for url in &urls {
             self.open(url, false, false, None);
+        }
+        const WEEK: u64 = 7 * 86_400;
+        if let Some(text) = engine::warning(now()).filter(|_| now() > self.store.config.engine_seen + WEEK) {
+            self.bands.push_back(Band::Engine(text));
         }
         if !self.store.config.welcomed {
             self.open("ferrox://welcome/", false, false, None);
@@ -990,10 +1035,17 @@ impl App {
         let tab = self.tabs.remove(index);
         self.detach(&tab);
         self.bands.retain(|b| b.tab() != id);
-        if !tab.info.private && !tab.info.url.is_empty() && !self.leaving {
-            self.closed.push(Link { url: tab.info.url.clone(), title: tab.info.title.clone(), ..Link::default() });
-            if self.closed.len() > 25 {
-                self.closed.remove(0);
+        if !tab.info.private && !tab.info.url.is_empty() && tab.info.url != NEWTAB && !self.leaving {
+            let closed = &mut self.store.session.closed;
+            closed.push(Closed {
+                url: tab.info.url.clone(),
+                title: tab.info.title.clone(),
+                when: now(),
+                group: tab.info.group,
+                space: tab.info.space,
+            });
+            if closed.len() > MAX_CLOSED {
+                closed.remove(0);
             }
         }
         let tab_space = tab.info.space;
@@ -1022,6 +1074,27 @@ impl App {
         self.arrange();
     }
 
+    /// Rouvre un onglet fermé dans son espace et son groupe, s'ils existent encore.
+    fn reopen(&mut self, at: usize) {
+        if at >= self.store.session.closed.len() {
+            return;
+        }
+        let old = self.store.session.closed.remove(at);
+        if old.space == 0 || self.spaces.iter().any(|s| s.id == old.space) {
+            self.space = old.space;
+        }
+        self.open(&old.url, false, false, Some(self.active));
+        if self.groups.iter().any(|g| g.id == old.group) {
+            let active = self.active;
+            if let Some(tab) = self.tab(active) {
+                tab.info.group = old.group;
+            }
+            self.arrange();
+        }
+        self.render_pages("history");
+        self.save_soon();
+    }
+
     fn detach(&self, tab: &Tab) {
         if let (Some(content), Some(view)) = (&self.content, &tab.view) {
             content.remove_child_view(Some(&mut View::from(view)));
@@ -1033,6 +1106,7 @@ impl App {
             return;
         }
         self.save();
+        _ = self.store.flush(); // le système peut tuer Ferrox avant la fin de la fermeture
         self.leaving = true;
         let ids: Vec<u32> = self.tabs.iter().map(|t| t.info.id).collect();
         for id in ids {
@@ -1185,6 +1259,7 @@ impl App {
             }
             Some(Band::Auth(_, host, ..)) => view::auth_band(host),
             Some(Band::Phase(_, phase, next)) => view::phase_band(*phase, *next),
+            Some(Band::Engine(text)) => view::engine_band(text),
         };
         let mut star = view::star(self.store.is_bookmarked(&current.url));
         if self.has_vault && current.url.starts_with("http") {
@@ -1212,6 +1287,7 @@ impl App {
         }
         match self.popup {
             Popup::Closed => {}
+            Popup::Toast => self.pop.push(vec![("pop", self.toast.clone())]),
             Popup::Suggestions => {
                 self.pop.push(vec![("pop", view::suggestions(&self.omni.items, self.omni.selected))]);
             }
@@ -1251,19 +1327,14 @@ impl App {
     }
 
     fn facts(&self) -> Facts {
-        let version = [
-            sys::CHROME_VERSION_MAJOR,
-            sys::CHROME_VERSION_MINOR,
-            sys::CHROME_VERSION_BUILD,
-            sys::CHROME_VERSION_PATCH,
-        ]
-        .map(|n| n.to_string());
         Facts {
-            sources: import::sources(),
+            sources: self.sources.clone(),
             extensions: ext::list(&self.store.config.extensions),
             loaded: extensions().into(),
             prism: self.prism_there,
-            engine: version.join("."),
+            engine: engine::version(),
+            engine_warning: engine::warning(now()).unwrap_or_default(),
+            engine_said: self.engine_said.clone(),
             blocked: shield::BLOCKED.load(Relaxed),
             capture: self.capture.clone(),
             editing: self.editing.clone(),
@@ -1274,6 +1345,14 @@ impl App {
     fn render_tab(&self, id: u32) {
         if let Some(tab) = self.tabs.iter().find(|t| t.info.id == id) {
             self.render(tab, true);
+            if matches!(tab.page(), Some("settings" | "welcome")) {
+                background(import::sources, |app, sources| {
+                    if app.sources != sources {
+                        app.sources = sources;
+                        app.render_settings();
+                    }
+                });
+            }
         }
     }
 
@@ -1353,6 +1432,20 @@ impl App {
         }
     }
 
+    /// Montre un message en bas à droite pendant quelques secondes, sans prendre le clavier ni gêner un menu ouvert.
+    /// `button` : action, valeur et libellé.
+    fn say(&mut self, image: &str, text: &str, button: Option<(&str, &str, &str)>) {
+        if !matches!(self.popup, Popup::Closed | Popup::Toast) || FULLSCREEN.load(Relaxed) {
+            return;
+        }
+        let Some(area) = self.window.as_ref().map(|w| w.bounds()) else { return };
+        self.toast = view::toast(image, text, button);
+        self.toasts += 1;
+        let (width, height) = (360.min(area.width - 24), 64);
+        self.show_popup(Popup::Toast, area.width - width - 16, area.height - height - 16, width, height);
+        later(Ev::ToastOver(self.toasts), 6_000);
+    }
+
     fn close_popup(&mut self) {
         if self.popup != Popup::Closed {
             MENU.store(false, Relaxed);
@@ -1402,6 +1495,13 @@ impl App {
                     self.start_phase(widget, next);
                 }
             }
+            Some(Band::Engine(_)) => {
+                self.store.config.engine_seen = now();
+                self.save_soon();
+                if yes {
+                    self.page("settings");
+                }
+            }
             Some(Band::Media(tab, origin, wants, bits, callback)) => {
                 self.remember_answer(tab, &origin, wants, yes);
                 if yes {
@@ -1432,8 +1532,8 @@ impl App {
             "nouveau" => self.open(NEWTAB, false, false, None),
             "prive" => self.open(NEWTAB, true, false, None),
             "rouvrir" => {
-                if let Some(link) = self.closed.pop() {
-                    self.open(&link.url, false, false, Some(active));
+                if let Some(last) = self.store.session.closed.len().checked_sub(1) {
+                    self.reopen(last);
                 }
             }
             "fermer-actif" => self.close(active),
@@ -1783,7 +1883,7 @@ impl App {
             ),
             "hist-vider-oui" => {
                 self.store.history.clear();
-                self.closed.clear();
+                self.store.session.closed.clear();
                 if let Some(cookies) = cookie_manager_get_global_manager(None) {
                     cookies.delete_cookies(None, None, None);
                 }
@@ -1795,6 +1895,18 @@ impl App {
                 self.render_pages("history");
                 self.save_soon();
             }
+            "moteur-verifier" => {
+                self.engine_said = "Vérification…".into();
+                self.engine_query = net::get(engine::LATEST, |answer| {
+                    emit(Ev::Done(Box::new(move |app| {
+                        app.engine_said = engine::compare(&answer);
+                        app.engine_query = None;
+                        app.render_settings();
+                    })));
+                });
+                self.render_settings();
+            }
+            "ferme-rouvrir" => self.reopen(msg.id as usize),
             "fav-suppr" => {
                 self.store.bookmarks.retain(|b| b.url != msg.v);
                 self.render_pages("bookmarks");
@@ -2130,7 +2242,7 @@ impl Band {
     /// Onglet concerné (0 : quel que soit l'onglet).
     fn tab(&self) -> u32 {
         match self {
-            Band::Find(_) | Band::Phase(..) => 0,
+            Band::Find(_) | Band::Phase(..) | Band::Engine(_) => 0,
             Band::Permission(tab, ..) | Band::Media(tab, ..) | Band::Auth(tab, ..) => *tab,
         }
     }

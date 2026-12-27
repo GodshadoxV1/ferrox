@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 const MAX_SIZE: u64 = 300 << 20;
@@ -170,6 +171,9 @@ fn base64(text: &str) -> Option<Vec<u8>> {
 
 /// Installe une archive (.zip, .crx) ou un dossier. Rend le nom du dossier créé, et l'extension.
 pub fn install(from: &Path) -> Result<Extension, String> {
+    // Une installation à la fois : elles partagent le dossier de travail.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let disk = |e: io::Error| format!("Installation impossible : {e}");
     fs::create_dir_all(root()).map_err(disk)?;
     let temp = root().join("en-cours");

@@ -55,8 +55,10 @@
   const days = () => {
     const now = new Date(), yesterday = new Date();
     yesterday.setDate(now.getDate() - 1);
-    let last;
+    let last, list;
     for (const el of document.querySelectorAll("time[data-t]")) {
+      const inside = el.closest(".liste");
+      if (inside !== list) { list = inside; last = undefined; }
       const when = new Date(el.dataset.t * 1000), day = when.toDateString();
       el.removeAttribute("data-t");
       el.textContent = when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });

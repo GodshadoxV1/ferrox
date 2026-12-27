@@ -5,10 +5,10 @@ use crate::{
     focus::Phase,
     keys, modules,
     nav::{self, Suggestion},
-    store::{Config, Fetched, Group, Link, Space, Store, luminance},
+    store::{Config, Group, Link, Space, Store, luminance},
     vault::Login,
 };
-use std::{fmt::Write, path::PathBuf};
+use std::fmt::Write;
 
 pub const MAC: bool = cfg!(target_os = "macos");
 pub const MARKS_H: i32 = 32;
@@ -565,6 +565,13 @@ pub fn phase_band(phase: Phase, next: Option<Phase>) -> String {
     format!(r#"<p class="coupe"><b>{}</b> : terminé.</p>{buttons}"#, phase.name())
 }
 
+pub fn engine_band(text: &str) -> String {
+    format!(
+        r#"<p title="{0}"><b>Sécurité</b> : {0}</p><button class="btn" data-a="bande-non">Me le rappeler dans une semaine</button><button class="btn fort" data-a="bande-oui">En savoir plus</button>"#,
+        esc(text)
+    )
+}
+
 pub fn suggestions(items: &[Suggestion], selected: Option<usize>) -> String {
     items.iter().enumerate().fold(String::new(), |mut out, (n, s)| {
         let class = if selected == Some(n) { "ligne actif" } else { "ligne" };
@@ -783,6 +790,20 @@ pub fn page_head(here: &str) -> String {
     format!(r#"{BRAND}<nav>{links}</nav><h1 class="lu">{title}</h1>"#)
 }
 
+/// Message qui passe ; `button` : action, attributs déjà échappés et libellé.
+pub fn toast(image: &str, text: &str, button: Option<(&str, &str, &str)>) -> String {
+    let button = button.map(|(action, extra, label)| {
+        format!(r#"<button class="btn" data-a="{action}" {extra}>{}</button>"#, esc(label))
+    });
+    format!(
+        r#"<div class="toast" role="status">{}<p>{}</p>{}<button class="ico" data-a="menu-fermer" aria-label="Fermer">{}</button></div>"#,
+        icon(image),
+        esc(text),
+        button.unwrap_or_default(),
+        icon("x")
+    )
+}
+
 /// `when` : horodatage Unix, que la page affiche à l'heure locale et regroupe par jour.
 fn row(link: &Link, when: Option<u64>, remove: &str) -> String {
     let title = if link.title.is_empty() { nav::short(&link.url) } else { &link.title };
@@ -797,8 +818,22 @@ fn row(link: &Link, when: Option<u64>, remove: &str) -> String {
 }
 
 pub fn history(store: &Store) -> String {
+    let mut closed = String::new();
+    for (n, tab) in store.session.closed.iter().enumerate().rev() {
+        _ = write!(
+            closed,
+            r#"<div class="element"><button class="lien" data-a="ferme-rouvrir" data-id="{n}"><span class="titre coupe">{}</span><span class="adresse coupe">{}</span></button><time data-t="{}"></time></div>"#,
+            esc(if tab.title.is_empty() { nav::short(&tab.url) } else { &tab.title }),
+            esc(nav::short(&tab.url)),
+            tab.when
+        );
+    }
+    if !closed.is_empty() {
+        let count = store.session.closed.len();
+        closed = format!(r#"<details class="fermes" id="fermes"><summary>Onglets fermés · {count}</summary><div class="liste">{closed}</div></details>"#);
+    }
     format!(
-        r#"{}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
+        r#"{}{closed}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
         page_head("history"),
         history_list(store, "", HISTORY_STEP)
     )
@@ -842,41 +877,6 @@ pub fn bookmarks(store: &Store) -> String {
     format!(r#"{}<div class="liste">{}</div>"#, page_head("bookmarks"), if list.is_empty() { empty } else { &list })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum DlState {
-    #[default]
-    Running,
-    Paused,
-    Done,
-    Failed,
-}
-
-/// Téléchargement de cette session, fait par Ferrox ou par Prism.
-#[derive(Clone, Debug, Default)]
-pub struct Download {
-    pub id: u32,
-    /// Numéro chez Prism ; vide pour un téléchargement de Ferrox.
-    pub prism: String,
-    pub url: String,
-    pub path: PathBuf,
-    pub received: i64,
-    pub total: i64,
-    /// Octets par seconde.
-    pub speed: i64,
-    pub state: DlState,
-    pub error: String,
-}
-
-impl Download {
-    pub fn percent(&self) -> i32 {
-        if self.total > 0 { (self.received.clamp(0, self.total) * 100 / self.total) as i32 } else { 0 }
-    }
-
-    pub fn active(&self) -> bool {
-        matches!(self.state, DlState::Running | DlState::Paused)
-    }
-}
-
 pub fn size(bytes: i64) -> String {
     match bytes as f64 {
         b if b >= 1e9 => format!("{:.2} Go", b / 1e9),
@@ -886,107 +886,6 @@ pub fn size(bytes: i64) -> String {
     .replace('.', ",")
 }
 
-fn duration(seconds: i64) -> String {
-    match seconds {
-        s if s < 60 => format!("{s} s"),
-        s if s < 3600 => format!("{} min {:02} s", s / 60, s % 60),
-        s => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
-    }
-}
-
-/// `prism` : phrase sur l'état de Prism, vide si l'intégration est coupée.
-pub fn downloads(list: &[Download], old: &[Fetched], prism: &str) -> String {
-    let mut out = page_head("downloads");
-    if !prism.is_empty() {
-        _ = write!(out, r#"<p class="note">{}</p>"#, esc(prism));
-    }
-    let name = |path: &std::path::Path, url: &str| {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        esc(if name.is_empty() { nav::short(url) } else { &name })
-    };
-    let button = |action: &str, image: &str, label: &str, target: &str| {
-        format!(
-            r#"<button class="ico" data-a="{action}" {target} title="{label}" aria-label="{label}">{}</button>"#,
-            icon(image)
-        )
-    };
-    let running: Vec<&Download> = list.iter().filter(|d| d.active()).collect();
-    if !running.is_empty() {
-        _ = write!(out, r#"<h2>En cours · {}</h2><div class="liste">"#, running.len());
-        for d in running.iter().rev() {
-            let id = format!(r#"data-id="{}""#, d.id);
-            let total = if d.total > 0 { size(d.total) } else { "taille inconnue".into() };
-            let rest = match (d.state, d.speed) {
-                (DlState::Paused, _) => "en pause".into(),
-                (_, 0) => "en attente".into(),
-                (_, speed) if d.total > 0 => {
-                    format!("{}/s · reste {}", size(speed), duration((d.total - d.received).max(0) / speed))
-                }
-                (_, speed) => format!("{}/s", size(speed)),
-            };
-            let toggle = if d.state == DlState::Paused {
-                button("dl-pause", "lecture", "Reprendre", &id)
-            } else {
-                button("dl-pause", "pause", "Mettre en pause", &id)
-            };
-            _ = write!(
-                out,
-                r#"<div class="element dl"><div class="corps"><span class="titre coupe">{}</span>{}<progress max="100" {}></progress><span class="adresse">{} sur {total} · {rest}</span></div>{toggle}{}</div>"#,
-                name(&d.path, &d.url),
-                if d.prism.is_empty() { "" } else { r#"<span class="puce">Prism</span>"# },
-                if d.total > 0 { format!(r#"value="{}""#, d.percent()) } else { String::new() },
-                size(d.received),
-                button("dl-stop", "x", "Annuler", &id),
-            );
-        }
-        out += "</div>";
-    }
-    let failed = list.iter().filter(|d| d.state == DlState::Failed);
-    let mut errors = String::new();
-    for d in failed.rev() {
-        let id = format!(r#"data-id="{}""#, d.id);
-        _ = write!(
-            errors,
-            r#"<div class="element dl"><div class="corps"><span class="titre coupe">{}</span><span class="adresse">{}</span></div>{}{}</div>"#,
-            name(&d.path, &d.url),
-            if d.error.is_empty() { "Interrompu".into() } else { esc(&d.error) },
-            button("dl-encore", "reload", "Réessayer dans Ferrox", &id),
-            button("dl-oubli", "x", "Retirer de la liste", &id),
-        );
-    }
-    if !errors.is_empty() {
-        _ = write!(out, r#"<h2>Interrompus</h2><div class="liste">{errors}</div>"#);
-    }
-    if old.is_empty() {
-        if running.is_empty() && errors.is_empty() {
-            out += "<p>Aucun téléchargement.</p>";
-        }
-        return out;
-    }
-    out += r#"<h2>Terminés</h2><div class="actions"><button class="btn" data-a="dl-vider">Vider la liste</button><span class="adresse">Les fichiers restent sur le disque.</span></div><div class="liste">"#;
-    for (n, f) in old.iter().enumerate().rev().take(300) {
-        let at = format!(r#"data-id="{n}""#);
-        let there = f.path.exists();
-        _ = write!(
-            out,
-            r#"<div class="element dl"><div class="corps"><span class="titre coupe{}">{}</span><span class="adresse coupe">{}{} · {}</span></div><time data-t="{}"></time>{}{}</div>"#,
-            if there { "" } else { " absent" },
-            name(&f.path, &f.url),
-            if there { "" } else { "Fichier déplacé ou supprimé · " },
-            size(f.size),
-            esc(nav::host(&f.url)),
-            f.when,
-            if there {
-                button("dl-ouvrir", "url", "Ouvrir", &at)
-                    + &button("dl-dossier", "archive", "Afficher dans le dossier", &at)
-            } else {
-                button("dl-refaire", "reload", "Télécharger à nouveau", &at)
-            },
-            button("dl-oublier", "x", "Retirer de la liste", &at),
-        );
-    }
-    out + "</div>"
-}
 
 /// Page servie à la place d'un site fermé pendant une séance de travail.
 pub fn focus_page(url: &str, left: u64) -> String {
@@ -1000,6 +899,7 @@ pub fn focus_page(url: &str, left: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::downloads::{DlState, Download};
 
     use std::slice::from_ref;
 
@@ -1015,7 +915,8 @@ mod tests {
         store.config.shortcuts = vec![Link { url: EVIL.into(), title: EVIL.into(), folder: String::new() }];
         store.config.font = "x;}</style>".into();
         let download = Download { id: 1, path: EVIL.into(), error: EVIL.into(), ..Download::default() };
-        let old = crate::store::Fetched { url: EVIL.into(), path: EVIL.into(), ..Default::default() };
+        let old = crate::store::Fetched { url: EVIL.into(), path: EVIL.into(), error: EVIL.into(), ..Default::default() };
+        store.session.closed.push(crate::store::Closed { url: EVIL.into(), title: EVIL.into(), ..Default::default() });
         let group = Group { id: 1, name: EVIL.into(), color: EVIL.into(), folded: false };
         let space = Space { id: 1, name: EVIL.into() };
         let login = Login { id: 1, site: EVIL.into(), user: EVIL.into(), password: EVIL.into(), ..Login::default() };
@@ -1054,7 +955,13 @@ mod tests {
             focus_page(EVIL, 1),
             history(&store),
             bookmarks(&store),
-            downloads(&[download.clone(), Download { state: DlState::Failed, ..download }], &[old], EVIL),
+            crate::downloads::page(
+                &[download.clone(), Download { state: DlState::Failed, private: true, ..download }],
+                &[old.clone(), crate::store::Fetched { failed: true, ..old }],
+                EVIL,
+                &("autres".into(), EVIL.to_lowercase()),
+            ),
+            toast("info", EVIL, Some(("x", "", "y"))),
             crate::settings::settings(&store, &facts),
             crate::settings::panel(&store.config),
             crate::settings::welcome(&store, &facts),

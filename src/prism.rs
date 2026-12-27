@@ -6,7 +6,7 @@
 //!
 //! Tout est bloquant : à n'appeler que hors du fil d'interface.
 
-use crate::view::{DlState, Download};
+use crate::downloads::{DlState, Download};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{

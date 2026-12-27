@@ -160,7 +160,7 @@ impl App {
 
     pub(super) fn menu(&self) -> Menu {
         match &self.shown {
-            Shown::Main => view::menu(&self.store.config, !self.closed.is_empty()),
+            Shown::Main => view::menu(&self.store.config, !self.store.session.closed.is_empty()),
             Shown::Spaces => view::space_menu(&self.spaces, self.space),
             Shown::Tab(id) => {
                 let tab = self.tabs.iter().find(|t| t.info.id == *id);

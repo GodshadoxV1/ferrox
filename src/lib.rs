@@ -3,6 +3,8 @@
 mod ambiance;
 mod app;
 mod archive;
+mod downloads;
+mod engine;
 mod ext;
 mod film;
 mod focus;

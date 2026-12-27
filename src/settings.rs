@@ -24,6 +24,8 @@ pub struct Facts {
     pub loaded: String,
     pub prism: bool,
     pub engine: String,
+    pub engine_warning: String,
+    pub engine_said: String,
     pub blocked: u32,
     /// Action dont on attend le nouveau raccourci.
     pub capture: String,
@@ -930,6 +932,7 @@ fn about_section(facts: &Facts) -> String {
     let rows = [
         line("div", "Ferrox", "", concat!("<output>", env!("CARGO_PKG_VERSION"), "</output>")),
         line("div", "Chromium", "", &format!("<output>{}</output>", esc(&facts.engine))),
+        action("Comparer à la dernière version de Chrome", &facts.engine_said, "Vérifier", "moteur-verifier"),
         action("Assistant de démarrage", "", "Revoir", "page:welcome"),
     ];
     let limits = concat!(
@@ -938,7 +941,11 @@ fn about_section(facts: &Facts) -> String {
         "<li>L’application n’est pas signée : macOS et Windows affichent un avertissement à la première ouverture.</li>",
         "<li>Sur macOS 12, Chromium s’arrête à la version 150, qui ne reçoit plus de correctifs de sécurité.</li></ul>"
     );
-    card("Versions", "", &rows.concat()) + &card("Limites connues", "", limits)
+    let warning = match facts.engine_warning.as_str() {
+        "" => String::new(),
+        text => card("Moteur à remplacer", "", &format!(r#"<p class="alerte">{}</p>"#, esc(text))),
+    };
+    warning + &card("Versions", "", &rows.concat()) + &card("Limites connues", "", limits)
 }
 
 /// Boutons des rubriques et rubriques. Tout est envoyé d'un coup ; pont.js montre celle choisie.

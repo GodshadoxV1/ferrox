@@ -123,6 +123,19 @@ await check("télécharge un fichier intact", async () => {
   await until("fichier", () => existsSync(file) && readFileSync(file).length === 100_000);
   await until("bouton", () => top(`!!document.querySelector('[data-a="page:downloads"]')`));
 });
+await check("téléchargements : message, tri par genre, recherche", async () => {
+  await until("message", () => js("ferrox://pop", `/essai.zip est téléchargé/.test(document.body.textContent)`));
+  await click(TOP, '[data-a="page:downloads"]');
+  const DL = "ferrox://downloads", files = () => js(DL, `document.querySelectorAll("#dl-finis .dl").length`);
+  await until("fichier", async () => (await files()) === 1);
+  assert.deepEqual(await js(DL, `[...document.querySelectorAll(".genres button")].map(b => b.dataset.v)`), ["", "archives"]);
+  await type(DL, '[data-i="dl-cherche"]', "introuvable");
+  await until("recherche", async () => (await files()) === 0);
+  await type(DL, '[data-i="dl-cherche"]', "essai");
+  await click(DL, '[data-a="dl-genre"][data-v="archives"]');
+  await until("genre", async () => (await files()) === 1);
+  await act("fermer-actif");
+});
 await check("affiche une erreur claire et garde l’adresse", async () => {
   await visit("http://127.0.0.1:1/");
   await until("erreur", () => js("ferrox://error", `/Impossible/.test(document.body.textContent)`));
@@ -153,6 +166,11 @@ await check("onglet privé : rien dans l’historique ni les cookies partagés",
   await visit(base + "/form");
   await until("page", async () => (await tabs()).includes("Formulaire"));
   assert.equal(await js(base + "/form", "document.cookie"), "");
+  // Un fichier pris en privé se voit pendant la session, sans entrer dans la liste enregistrée.
+  await js(base + "/form", `location.href = "/zip"`);
+  await until("fichier", () => existsSync(join(home, "Downloads", "essai (1).zip")));
+  await sleep(2600);
+  assert.equal(JSON.parse(readFileSync(join(data, "telechargements.json"))).length, 1);
   await act("fermer-actif");
 });
 await check("réglages : thème, couleur personnelle, onglets sur le côté", async () => {
@@ -391,6 +409,15 @@ await check("nouvel onglet : le bouton loupe lance la recherche", async () => {
   await type("ferrox://newtab", "#chercher", base + "/form?loupe");
   await click("ferrox://newtab", ".recherche button");
   await until("page", async () => (await targets()).some((t) => t.url.endsWith("/form?loupe")));
+  await act("fermer-actif");
+});
+await check("onglets fermés : liste, puis retour à leur place", async () => {
+  const HIST = "ferrox://history", count = (await tabs()).length;
+  await click(TOP, '[data-a="page:history"]');
+  await until("liste", () => js(HIST, `!!document.querySelector("#fermes .lien")`));
+  assert.equal(await js(HIST, `/Onglet privé|Nouvel onglet/.test(document.querySelector("#fermes").textContent)`), false);
+  await click(HIST, "#fermes .lien");
+  await until("onglet rendu", async () => (await tabs()).length > count);
   await act("fermer-actif");
 });
 await check("historique : bouton, regroupement par jour, puis tout effacer sans plantage", async () => {

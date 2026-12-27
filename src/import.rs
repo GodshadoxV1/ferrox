@@ -89,6 +89,7 @@ impl Found {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Source {
     pub id: String,
     pub name: String,

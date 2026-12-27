@@ -8,9 +8,12 @@ use crate::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs, io,
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{self, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -236,6 +239,8 @@ pub struct Config {
     pub extensions: BTreeMap<String, bool>,
     /// L'assistant de démarrage a été vu ou passé.
     pub welcomed: bool,
+    /// Dernier avertissement sur l'âge du moteur que l'utilisateur a écarté.
+    pub engine_seen: u64,
 }
 
 /// Moteur de recherche. `key` : mot-clé tapé en tête de la barre d'adresse.
@@ -345,6 +350,7 @@ impl Default for Config {
             sites: BTreeMap::new(),
             extensions: BTreeMap::new(),
             welcomed: false,
+            engine_seen: 0,
         }
     }
 }
@@ -569,10 +575,24 @@ pub struct Session {
     pub groups: Vec<Group>,
     pub spaces: Vec<Space>,
     pub space: u32,
+    /// Onglets fermés, du plus ancien au plus récent. Un onglet privé n'y entre jamais.
+    pub closed: Vec<Closed>,
+}
+
+/// Onglet fermé, avec de quoi le remettre à sa place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Closed {
+    pub url: String,
+    pub title: String,
+    pub when: u64,
+    pub group: u32,
+    pub space: u32,
 }
 
 pub struct Store {
     dir: PathBuf,
+    writer: Writer,
     pub config: Config,
     pub history: HashMap<String, Visit>,
     pub bookmarks: Vec<Link>,
@@ -590,6 +610,8 @@ pub struct Fetched {
     pub size: i64,
     pub when: u64,
     pub failed: bool,
+    /// Ce qui a interrompu le téléchargement.
+    pub error: String,
 }
 
 impl Store {
@@ -600,7 +622,7 @@ impl Store {
         config.migrate(dir);
         if old {
             // Tout de suite : le fond vient d'être déplacé, une fermeture brutale en perdrait la trace.
-            _ = write(&dir.join("reglages.json"), &config);
+            _ = serde_json::to_vec(&config).map(|data| write_bytes(&dir.join("reglages.json"), &data));
         }
         // Une sauvegarde restaurée peut venir de n'importe où.
         let number = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
@@ -612,6 +634,7 @@ impl Store {
         config.layouts.iter_mut().for_each(|l| widgets::clean(&mut l.widgets));
         Self {
             dir: dir.into(),
+            writer: Writer::default(),
             config,
             history: read(&dir.join("historique.json")),
             bookmarks: read(&dir.join("favoris.json")),
@@ -621,14 +644,25 @@ impl Store {
         }
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
-        write(&self.dir.join("reglages.json"), &self.config)?;
-        write(&self.dir.join("historique.json"), &self.history)?;
-        write(&self.dir.join("favoris.json"), &self.bookmarks)?;
-        write(&self.dir.join("productivite.json"), &self.focus)?;
-        write(&self.dir.join("telechargements.json"), &self.downloads)?;
-        write(&self.dir.join("session.json"), &self.session)
+    /// Confie au fil d'écriture les fichiers qui ont changé.
+    pub fn save(&mut self) -> io::Result<()> {
+        let files = [
+            ("reglages.json", serde_json::to_vec(&self.config)?),
+            ("historique.json", serde_json::to_vec(&self.history)?),
+            ("favoris.json", serde_json::to_vec(&self.bookmarks)?),
+            ("productivite.json", serde_json::to_vec(&self.focus)?),
+            ("telechargements.json", serde_json::to_vec(&self.downloads)?),
+            ("session.json", serde_json::to_vec(&self.session)?),
+        ];
+        for (name, data) in files {
+            self.writer.send(&self.dir, name, data);
+        }
+        Ok(())
+    }
+
+    /// Attend que tout soit sur le disque : avant de quitter, de sauvegarder ou de restaurer.
+    pub fn flush(&self) -> Result<(), String> {
+        self.writer.flush()
     }
 
     pub fn visit(&mut self, url: &str) {
@@ -661,25 +695,99 @@ impl Store {
     }
 }
 
-/// Fichier absent : valeurs par défaut. Fichier illisible : mis de côté, jamais écrasé.
-fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Ok(text) = fs::read_to_string(path) else { return T::default() };
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        eprintln!("{} illisible ({error}), copie conservée en .corrompu", path.display());
-        let _ = fs::rename(path, path.with_extension("corrompu"));
-        T::default()
-    })
+enum Job {
+    Write(PathBuf, &'static str, Vec<u8>),
+    Flush(mpsc::Sender<()>),
 }
 
-/// Écriture atomique : une coupure ne laisse jamais un fichier tronqué.
-fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    write_bytes(path, &serde_json::to_vec(value)?)
+/// Fil d'écriture : l'interface n'attend jamais le disque, et les écritures gardent leur ordre.
+#[derive(Default)]
+struct Writer {
+    jobs: Option<mpsc::Sender<Job>>,
+    /// Empreinte de ce qui a été confié : un fichier inchangé n'est pas réécrit.
+    sent: HashMap<&'static str, u64>,
+    /// Écritures ratées, à reprendre à l'enregistrement suivant.
+    failed: Arc<Mutex<Vec<(&'static str, String)>>>,
+}
+
+impl Writer {
+    fn send(&mut self, dir: &Path, name: &'static str, data: Vec<u8>) {
+        let mut hasher = DefaultHasher::new();
+        data.hash(&mut hasher);
+        let print = hasher.finish();
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let retry = failed.iter().any(|(n, _)| *n == name);
+        if self.sent.get(name) == Some(&print) && !retry {
+            return;
+        }
+        failed.retain(|(n, _)| *n != name);
+        drop(failed);
+        self.sent.insert(name, print);
+        let jobs = self.jobs.get_or_insert_with(|| {
+            let (jobs, queue) = mpsc::channel();
+            let failed = Arc::clone(&self.failed);
+            thread::spawn(move || {
+                for job in queue {
+                    match job {
+                        Job::Flush(done) => _ = done.send(()),
+                        Job::Write(path, name, data) => {
+                            let folder = path.parent().map_or(Ok(()), fs::create_dir_all);
+                            if let Err(error) = folder.and_then(|()| write_bytes(&path, &data)) {
+                                eprintln!("{} non enregistré : {error}", path.display());
+                                let mut failed = failed.lock().unwrap_or_else(PoisonError::into_inner);
+                                failed.push((name, error.to_string()));
+                            }
+                        }
+                    }
+                }
+            });
+            jobs
+        });
+        _ = jobs.send(Job::Write(dir.join(name), name, data));
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        if let Some(jobs) = &self.jobs {
+            let (done, wait) = mpsc::channel();
+            _ = jobs.send(Job::Flush(done));
+            _ = wait.recv();
+        }
+        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        failed.first().map_or(Ok(()), |(name, error)| Err(format!("{name} : {error}")))
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        _ = self.flush();
+    }
+}
+
+/// Fichier absent : valeurs par défaut. Fichier illisible : mis de côté, jamais écrasé.
+fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let parsed = match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return T::default(),
+        Err(error) => Err(error.to_string()),
+        Ok(data) => serde_json::from_slice(&data).map_err(|e| e.to_string()),
+    };
+    parsed.unwrap_or_else(|error| {
+        eprintln!("{} illisible ({error}), copie conservée en .corrompu", path.display());
+        // Une copie déjà gardée peut être la bonne : elle n'est pas écrasée.
+        let aside = path.with_extension("corrompu");
+        let aside = if aside.exists() { path.with_extension(format!("corrompu-{}", now())) } else { aside };
+        _ = fs::rename(path, aside);
+        T::default()
+    })
 }
 
 /// Remplace le fichier d'un coup : une coupure laisse l'ancien intact.
 pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     let temp = path.with_extension("tmp");
-    fs::write(&temp, data)?;
+    let mut file = fs::File::create(&temp)?;
+    file.write_all(data)?;
+    // Sans cela, une panne de courant peut laisser le nouveau nom sur un contenu vide.
+    file.sync_all()?;
+    drop(file);
     fs::rename(temp, path)
 }
 
@@ -702,10 +810,49 @@ mod tests {
         store.visit("https://a.fr/");
         store.toggle_bookmark("https://a.fr/", "A");
         store.save().unwrap();
+        store.flush().unwrap();
         fs::write(dir.join("favoris.json"), "{oups").unwrap();
         let store = Store::load(&dir);
         assert_eq!((store.config.radius, store.history["https://a.fr/"].count), (3, 1));
         assert!(store.bookmarks.is_empty() && dir.join("favoris.corrompu").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unreadable_files_are_set_aside_never_replaced() {
+        let dir = temp("illisible");
+        fs::write(dir.join("favoris.corrompu"), "ancienne copie").unwrap();
+        fs::write(dir.join("favoris.json"), b"[{\"url\":\"https://a.fr/\",\"title\":\"\xe9\"}]").unwrap();
+        Store::load(&dir);
+        let kept = fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains("corrompu"));
+        assert_eq!(kept.count(), 2);
+        assert_eq!(fs::read_to_string(dir.join("favoris.corrompu")).unwrap(), "ancienne copie");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_changed_files_are_written_and_failures_are_retried() {
+        let dir = temp("ecriture");
+        let mut store = Store::load(&dir);
+        store.save().unwrap();
+        store.flush().unwrap();
+        // Retiré pour voir s'il revient : seul un fichier modifié doit être réécrit.
+        fs::remove_file(dir.join("favoris.json")).unwrap();
+        store.config.radius = 4;
+        store.save().unwrap();
+        store.flush().unwrap();
+        assert!(!dir.join("favoris.json").exists());
+        assert!(fs::read_to_string(dir.join("reglages.json")).unwrap().contains("\"radius\":4"));
+
+        // Un dossier à la place du fichier temporaire : l'écriture échoue, puis réussit une fois l'obstacle levé.
+        fs::create_dir(dir.join("favoris.tmp")).unwrap();
+        store.toggle_bookmark("https://a.fr/", "A");
+        store.save().unwrap();
+        assert!(store.flush().unwrap_err().contains("favoris.json"));
+        fs::remove_dir(dir.join("favoris.tmp")).unwrap();
+        store.save().unwrap();
+        store.flush().unwrap();
+        assert_eq!(Store::load(&dir).bookmarks.len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -8,7 +8,8 @@ use crate::{
     scheme::{CONFIG, text},
     shield,
     store::{downloads_dir, unique_path},
-    view::{DlState, Download, MAC, PAGES},
+    downloads::{DlState, Download},
+    view::{MAC, PAGES},
 };
 use cef::{rc::*, *};
 use std::{
@@ -394,7 +395,7 @@ wrap_download_handler! {
 
         fn on_download_updated(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             item: Option<&mut DownloadItem>,
             callback: Option<&mut DownloadItemCallback>,
         ) {
@@ -414,12 +415,32 @@ wrap_download_handler! {
                 total: item.total_bytes(),
                 speed: item.current_speed(),
                 state,
-                error: if item.is_canceled() != 0 { "Annulé".into() } else { String::new() },
+                error: if item.is_canceled() != 0 { "Annulé".into() } else { interruption(item.interrupt_reason()) },
                 ..Download::default()
             };
-            emit(Ev::Download(download, callback.cloned()));
+            emit(Ev::Download(owner(self.id, browser), download, callback.cloned()));
         }
     }
+}
+
+/// Ce qui a interrompu un téléchargement, dit simplement.
+fn interruption(reason: DownloadInterruptReason) -> String {
+    let code = i32::try_from(reason.get_raw()).unwrap_or(0);
+    match code {
+        0 => "",
+        3 => "Plus de place sur le disque",
+        2 => "Écriture refusée dans ce dossier",
+        7 => "Fichier bloqué par le système",
+        1..20 => "Écriture impossible sur le disque",
+        20..30 => "Connexion perdue",
+        33 => "Fichier introuvable sur le site",
+        34..=36 => "Le site a refusé l’accès au fichier",
+        30..40 => "Réponse anormale du site",
+        40 => "Annulé",
+        50 => "Interrompu par un arrêt du navigateur",
+        _ => "Interrompu",
+    }
+    .into()
 }
 
 fn wants(bits: u32, names: &[(u32, &str)]) -> String {

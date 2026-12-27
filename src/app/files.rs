@@ -1,8 +1,10 @@
 //! Fichiers : téléchargements (Ferrox et Prism), imports, sauvegarde, mots de passe, extensions.
 
-use super::{App, Ev, emit, json, later, open_path, run};
+use super::{App, Ev, background, emit, json, later, open_path, run};
 use crate::{
-    archive, ext,
+    archive,
+    downloads::{self, DlState, Download},
+    ext,
     import::{self, Found, Preview},
     keys,
     prism::{self, Answer, Order},
@@ -10,7 +12,7 @@ use crate::{
     settings,
     store::{Fetched, Store, data_dir, downloads_dir, now},
     vault::{self, Login, Vault},
-    view::{self, DlState, Download},
+    view,
 };
 use cef::{rc::*, *};
 use std::{
@@ -131,6 +133,16 @@ impl App {
                 self.save_soon();
                 self.render_pages("downloads");
             }
+            "dl-genre" | "dl-cherche" => {
+                if msg.a == "dl-genre" { self.dl_view.0 = v.into() } else { self.dl_view.1 = v.into() }
+                self.patch_tab(from, "dl-finis", &downloads::finished(&self.store.downloads, &self.dl_view));
+            }
+            "dl-dernier" => {
+                self.close_popup();
+                if let Some(item) = self.store.downloads.iter().find(|f| f.path.to_string_lossy() == v) {
+                    open_path(&item.path, false);
+                }
+            }
             "dl-vider" => {
                 self.store.downloads.clear();
                 self.save_soon();
@@ -178,18 +190,27 @@ impl App {
             "restaurer" => self.pick("restaurer", FileDialogMode::OPEN, "Sauvegarde de Ferrox", ""),
             "restaurer-oui" => {
                 if let Some(plan) = self.restore.take() {
-                    match archive::restore(&plan) {
-                        Ok(()) => {
-                            // Une sauvegarde peut venir d'ailleurs : ses extensions attendent un accord.
-                            let mut store = Store::load(data_dir());
-                            store.config.extensions.values_mut().for_each(|on| *on = false);
-                            store.config.welcomed = true;
-                            _ = store.save();
-                            self.frozen = true;
-                            self.relaunch();
+                    // Plus rien ne doit s'écrire par-dessus les fichiers restaurés.
+                    self.save();
+                    _ = self.store.flush();
+                    self.frozen = true;
+                    self.update_settings(&[("retour-sauvegarde", "Restauration en cours…".into())]);
+                    let work = move || {
+                        archive::restore(&plan)?;
+                        // Une sauvegarde peut venir d'ailleurs : ses extensions attendent un accord.
+                        let mut store = Store::load(data_dir());
+                        store.config.extensions.values_mut().for_each(|on| *on = false);
+                        store.config.welcomed = true;
+                        store.save().map_err(|e| e.to_string())?;
+                        store.flush()
+                    };
+                    background(work, |app, done| match done {
+                        Ok(()) => app.relaunch(),
+                        Err(error) => {
+                            app.frozen = false;
+                            app.update_settings(&[("retour-sauvegarde", view::esc(&error))]);
                         }
-                        Err(error) => self.update_settings(&[("retour-sauvegarde", view::esc(&error))]),
-                    }
+                    });
                 }
             }
             "restaurer-non" => {
@@ -335,40 +356,46 @@ impl App {
             }
             "sauver" => {
                 self.save(); // ce qui vient d'être changé doit y être
+                if let Err(error) = self.store.flush() {
+                    return self.update_settings(&[("retour-sauvegarde", view::esc(&error))]);
+                }
                 let (history, media) = self.backup;
                 self.update_settings(&[("retour-sauvegarde", "Sauvegarde en cours…".into())]);
-                thread::spawn(move || {
-                    emit(Ev::BackedUp(match archive::backup(&path, history, media) {
-                        Ok(size) => {
-                            format!("Sauvegarde enregistrée : {}, {}.", path.display(), view::size(size as i64))
-                        }
-                        Err(error) => error,
-                    }));
-                });
+                let work = move || match archive::backup(&path, history, media) {
+                    Ok(size) => format!("Sauvegarde enregistrée : {}, {}.", path.display(), view::size(size as i64)),
+                    Err(error) => error,
+                };
+                background(work, |app, text| app.update_settings(&[("retour-sauvegarde", view::esc(&text))]));
             }
             "restaurer" => {
-                let html = match archive::check(&path) {
+                self.update_settings(&[("retour-sauvegarde", "Vérification de la sauvegarde…".into())]);
+                background(move || archive::check(&path), |app, checked| {
+                    let html = match checked {
                     Ok(plan) => {
                         let html = format!(
                             r#"Cette sauvegarde contient : {}. Elle remplacera vos données actuelles, puis Ferrox redémarrera. <span class="actions"><button class="btn fort" data-a="restaurer-oui">Remplacer</button><button class="btn" data-a="restaurer-non">Annuler</button></span>"#,
                             view::esc(&plan.summary)
                         );
-                        self.restore = Some(plan);
+                        app.restore = Some(plan);
                         html
                     }
                     Err(error) => view::esc(&error),
                 };
-                self.update_settings(&[("retour-sauvegarde", html)]);
+                app.update_settings(&[("retour-sauvegarde", html)]);
+                });
             }
             _ => {
-                let answer = match ext::install(&path) {
-                    Ok(done) => {
-                        self.store.config.extensions.insert(done.dir, true);
-                        format!("{} est installée.", done.name)
-                    }
-                    Err(error) => error,
-                };
-                self.show_extensions(&answer);
+                self.update_settings(&[("retour-extension", "Installation en cours…".into())]);
+                background(move || ext::install(&path), |app, installed| {
+                    let answer = match installed {
+                        Ok(done) => {
+                            app.store.config.extensions.insert(done.dir, true);
+                            format!("{} est installée.", done.name)
+                        }
+                        Err(error) => error,
+                    };
+                    app.show_extensions(&answer);
+                });
             }
         }
     }
@@ -451,43 +478,78 @@ impl App {
         }
     }
 
-    pub(super) fn download(&mut self, item: Download, callback: Option<DownloadItemCallback>) {
+    pub(super) fn download(&mut self, tab: u32, mut item: Download, callback: Option<DownloadItemCallback>) {
         if self.handed.contains(&item.id) {
             return; // annulé chez Chromium parce que Prism l'a pris
         }
         let known = self.downloads.iter().position(|(d, _)| d.id == item.id);
-        if item.state == DlState::Done {
+        // L'onglet peut avoir disparu depuis : ce qui a été vu au début reste vrai.
+        item.private = match known {
+            Some(at) => self.downloads[at].0.private,
+            None => self.tab(tab).is_some_and(|t| t.info.private),
+        };
+        if known.is_none() && item.path.as_os_str().is_empty() {
+            return;
+        }
+        let over = !item.active();
+        if over && !item.private {
             if let Some(at) = known {
                 self.downloads.remove(at);
             }
-            self.fetched(&item);
+            // Annulé avant d'avoir commencé : rien à raconter.
+            if known.is_some() || item.state == DlState::Done {
+                self.fetched(&item);
+            }
         } else if let Some(at) = known {
             let paused = self.downloads[at].0.state == DlState::Paused && item.state == DlState::Running;
             self.downloads[at] = (item, callback);
             if paused {
                 self.downloads[at].0.state = DlState::Paused; // dernière mesure avant la pause
             }
-        } else if !item.path.as_os_str().is_empty() {
+        } else {
             self.downloads.push((item, callback));
         }
-        self.render_pages("downloads");
+        self.patch_downloads(over || known.is_none());
+    }
+
+    /// Une mesure de vitesse ne redessine que la partie en cours : la liste des fichiers finis interroge le disque.
+    fn patch_downloads(&self, everything: bool) {
+        if everything {
+            return self.render_pages("downloads");
+        }
+        let html = downloads::running(&self.downloads.iter().map(|d| d.0.clone()).collect::<Vec<_>>());
+        for tab in self.tabs.iter().filter(|t| t.page() == Some("downloads")) {
+            self.patch_tab(tab.info.id, "dl-cours", &html);
+        }
     }
 
     fn fetched(&mut self, item: &Download) {
+        let failed = item.state == DlState::Failed;
         let list = &mut self.store.downloads;
-        list.retain(|f| f.path != item.path);
+        list.retain(|f| f.path != item.path || f.failed != failed && !failed);
         list.push(Fetched {
             url: item.url.clone(),
             path: item.path.clone(),
             size: item.received.max(item.total),
             when: now(),
-            failed: false,
+            failed,
+            error: item.error.clone(),
         });
         if list.len() > MAX_DONE {
             list.remove(0);
         }
         self.fresh = true;
         self.save_soon();
+        if item.error != "Annulé" && !self.tabs.iter().any(|t| t.info.id == self.active && t.page() == Some("downloads"))
+        {
+            let name = item.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if failed {
+                self.say("info", &format!("{name} : {}", item.error), Some(("page:downloads", "", "Voir")));
+            } else {
+                let path = format!(r#"data-v="{}""#, view::esc(&item.path.to_string_lossy()));
+                self.say("down", &format!("{name} est téléchargé."), Some(("dl-dernier", &path, "Ouvrir")));
+            }
+        }
     }
 
     pub(super) fn offer(&mut self, tab: u32, offer: Offer) {
@@ -601,7 +663,7 @@ impl App {
 
     pub(super) fn downloads_page(&self) -> String {
         let list: Vec<Download> = self.downloads.iter().map(|d| d.0.clone()).collect();
-        view::downloads(&list, &self.store.downloads, &self.notice)
+        downloads::page(&list, &self.store.downloads, &self.notice, &self.dl_view)
     }
 
     /// La page est encore là, mais plus rien n'y est neuf.
