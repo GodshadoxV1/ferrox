@@ -9,6 +9,11 @@ Navigateur web personnalisable : moteur Chromium (CEF), application écrite en R
 
 ## Personnaliser
 
+- **Panneau du nouvel onglet** (bouton en bas à droite) : fond, widgets, raccourcis et style, avec le résultat visible derrière.
+- **Fond d'écran** : image, GIF, WebP ou AVIF animé, vidéo WebM. Les MP4 et MOV en H.264 sont convertis en VP9 à l'import,
+  par tranches envoyées à `src/film.rs`. HEVC (H.265) n'est pas pris en charge.
+- **Importer** : favoris et historique de Chrome, Brave et Edge installés, fichiers `.html` de favoris, historique
+  Google Takeout. Ni mots de passe ni cookies : ils sont chiffrés pour le navigateur d'origine.
 - **Modules** : huit apparences complètes en un clic (Liquid Glass, Linear, Notion, Terminal, Néon, Material…).
 - **Couleurs, Interface, Avancé** : tout se retouche ensuite, jusqu'au CSS.
 
@@ -17,8 +22,12 @@ Ajouter un module : une entrée dans `src/modules.rs`, une couleur dans `Theme::
 
 ## Limites connues
 
-Pas de Netflix (DRM) ni de H.264/AAC, pas d'extensions Chrome, pas de mise à jour automatique, exécutables non signés.
+Pas de Netflix (DRM) ni de H.264/AAC sur les sites, pas d'extensions Chrome, pas de mise à jour automatique, exécutables non signés.
 Sous Monterey, Chromium 150 ne reçoit plus de correctifs de sécurité.
+
+## Licences des éléments inclus
+
+Police Poppins : SIL Open Font License 1.1, `assets/police/OFL.txt`.
 
 ## Construire
 

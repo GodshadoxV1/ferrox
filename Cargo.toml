@@ -1,6 +1,6 @@
 [package]
 name = "ferrox"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Navigateur Chromium personnalisable, écrit en Rust"
 license = "MIT"
@@ -14,6 +14,9 @@ crate-type = ["rlib"]
 # Plage volontaire : Windows suit la dernière version (Cargo.lock), macOS est figé
 # sur 150 par packaging/macos.sh, dernier Chromium compatible Monterey.
 cef = { version = ">=150.2.1, <159", default-features = false, features = ["sandbox"] }
+openh264 = "0.9"
+re_mp4 = "0.6"
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

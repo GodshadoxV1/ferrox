@@ -2,6 +2,7 @@
 //! Tout texte venant du web (titres, adresses) passe par [`esc`].
 
 use crate::{
+    import::Source,
     modules::{self, MODULES},
     nav::{self, Suggestion},
     store::{Config, Link, Store, Theme, luminance},
@@ -42,6 +43,7 @@ fn icon(name: &str) -> String {
         "reload" => "M13 8a5 5 0 1 1-1.6-3.7M13 2v3h-3",
         "x" => "m4 4 8 8M12 4l-8 8",
         "plus" => "M8 3v10M3 8h10",
+        "image" => "M2.5 3h11v10h-11zM2.5 11l3.5-3.5 3 3 2-2 2.5 2.5M10.5 5.500v.1",
         "home" => "M2.5 7.5 8 3l5.5 4.5M4 6.5V13h8V6.5",
         "star" => "m8 2 1.8 3.8 4.2.6-3 2.9.7 4.2L8 11.5l-3.7 2 .7-4.2-3-2.9 4.2-.6z",
         "menu" => "M3 4.5h10M3 8h10M3 11.5h10",
@@ -97,7 +99,7 @@ pub fn css(config: &Config, custom: bool) -> String {
     format!(
         ":root{{--cadre:{};--barre:{};--champ:{};--texte:{};--accent:{};--sur-accent:{on_accent};\
          --police:{font}system-ui,'Segoe UI',sans-serif;--taille:{}px;--rayon:{}px;--h-onglets:{}px;--h-barre:{}px;\
-         --voile:{}%;--fond:url('/fond?{}');color-scheme:{}}}\n{}",
+         --voile:{}%;--fond:{};--film:{};color-scheme:{}}}\n{}",
         t.frame,
         t.bar,
         t.field,
@@ -108,6 +110,8 @@ pub fn css(config: &Config, custom: bool) -> String {
         tabs_h(config),
         bar_h(config),
         config.wallpaper_dim.min(90),
+        // Une vidéo passe par <video>, pas par le fond CSS.
+        if config.wallpaper_video { "none".into() } else { format!("url('/fond?{}')", config.wallpaper_version) },
         config.wallpaper_version,
         if t.is_dark() { "dark" } else { "light" },
         if custom { config.css.replace("</", "<\\/") } else { String::new() },
@@ -120,6 +124,7 @@ pub fn classes(config: &Config, view: &str) -> String {
         (MAC && !config.native_frame, " mac"),
         (config.side_tabs, " vertical"),
         (config.wallpaper, " fond"),
+        (config.wallpaper && config.wallpaper_video, " film"),
         (!["haut", "cote", "pop", "newtab"].contains(&view), " page"),
     ] {
         if on {
@@ -150,7 +155,12 @@ pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str) -> 
         ),
         "cote" => r#"<div id="colonne" class="colonne"></div>"#,
         "pop" => r#"<div id="pop"></div>"#,
-        "newtab" => r#"<div id="contenu" class="accueil"></div>"#,
+        "newtab" => concat!(
+            r#"<div id="film"></div><main id="contenu" class="accueil"></main>"#,
+            r#"<aside id="panneau" class="panneau" aria-label="Personnaliser" inert></aside>"#,
+            r#"<button id="tiroir" class="tiroir" aria-controls="panneau" aria-expanded="false" aria-label="Personnaliser cette page" title="Personnaliser cette page">"#,
+            r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.500 3v10M13.500 8H6M9 5 6 8l3 3"/></svg></button>"#
+        ),
         _ => r#"<main id="contenu"></main>"#,
     };
     let title = match view {
@@ -300,16 +310,16 @@ pub fn tools(config: &Config, progress: Option<i32>) -> String {
     out
 }
 
-/// Sans favori, la barre ne prend aucune place.
+/// La barre montre les favoris sans dossier ; sans aucun, elle ne prend pas de place.
 pub fn shows_marks(config: &Config, marks: &[Link]) -> bool {
-    config.bookmarks_bar && !marks.is_empty()
+    config.bookmarks_bar && marks.iter().any(|m| m.folder.is_empty())
 }
 
 pub fn bookmarks_bar(config: &Config, marks: &[Link]) -> String {
     if !shows_marks(config, marks) {
         return String::new();
     }
-    marks.iter().fold(String::new(), |mut out, link| {
+    marks.iter().filter(|m| m.folder.is_empty()).fold(String::new(), |mut out, link| {
         let name = if link.title.is_empty() { nav::short(&link.url) } else { &link.title };
         _ = write!(
             out,
@@ -408,11 +418,38 @@ pub fn newtab(store: &Store, private: bool) -> String {
     } else if config.clock {
         out += r#"<div class="horloge"><div id="heure"></div><div id="date"></div></div>"#;
     }
+    if config.search {
+        _ = write!(
+            out,
+            r#"<label class="recherche"><input id="chercher" data-touches="aller" placeholder="Rechercher avec {}" aria-label="Rechercher" autocomplete="off">{}</label>"#,
+            esc(nav::engine(config).0),
+            icon("search"),
+        );
+    }
+    if config.tiles && !private {
+        out += &tiles(config);
+    }
+    out
+}
+
+fn tiles(config: &Config) -> String {
+    let mut out = String::from(r#"<div class="raccourcis">"#);
+    for link in &config.shortcuts {
+        let (url, name) = (esc(&link.url), esc(&link.title));
+        // Icône demandée au site lui-même ; sans réponse, l'initiale reste.
+        let site = link.url.split('/').take(3).collect::<Vec<_>>().join("/");
+        _ = write!(
+            out,
+            r#"<div class="raccourci"><button data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{url}" title="{url}"><span class="logo">{}<img src="{}/favicon.ico" alt="" referrerpolicy="no-referrer" draggable="false"></span><span class="coupe">{name}</span></button><button class="x" data-a="raccourci-moins" data-v="{url}" aria-label="Retirer {name}" title="Retirer">{}</button></div>"#,
+            letter(link),
+            esc(&site),
+            icon("x"),
+        );
+    }
     _ = write!(
         out,
-        r#"<label class="recherche">{}<input id="chercher" data-touches="aller" placeholder="Rechercher avec {}" aria-label="Rechercher" autocomplete="off"></label>"#,
-        icon("search"),
-        esc(nav::engine(config).0),
+        r#"<button class="raccourci plus" popovertarget="ajout" aria-label="Ajouter un raccourci" title="Ajouter un raccourci">{}</button></div><form id="ajout" class="carte" popover><h2>Nouveau raccourci</h2><input id="ajout-url" class="champ" autofocus placeholder="Adresse, par exemple youtube.com" aria-label="Adresse" autocomplete="off" spellcheck="false"><input id="ajout-nom" class="champ" maxlength="40" placeholder="Nom (facultatif)" aria-label="Nom" autocomplete="off"><button class="btn fort" data-a="raccourci-plus" data-lit="ajout-url ajout-nom">Ajouter</button></form>"#,
+        icon("plus"),
     );
     out
 }
@@ -425,7 +462,12 @@ pub fn error(url: &str, reason: &str) -> String {
     )
 }
 
-fn page_nav(here: &str) -> String {
+const BRAND: &str =
+    concat!(r#"<header class="marque"><b>Ferrox</b><span>v"#, env!("CARGO_PKG_VERSION"), "</span></header>");
+
+/// En-tête commun : nom, puis pages internes en onglets. Le titre reste pour les lecteurs d'écran.
+fn page_head(here: &str) -> String {
+    let title = PAGES.iter().find(|p| p.0 == here).map_or("", |p| p.1);
     let links: String = PAGES[1..5]
         .iter()
         .map(|(id, name)| {
@@ -433,7 +475,7 @@ fn page_nav(here: &str) -> String {
             format!(r#"<button data-a="ici:{id}"{class}>{name}</button>"#)
         })
         .collect();
-    format!("<nav>{links}</nav>")
+    format!(r#"{BRAND}<nav>{links}</nav><h1 class="lu">{title}</h1>"#)
 }
 
 /// Date lisible à partir d'un horodatage Unix (UTC) ; algorithme « civil_from_days » de H. Hinnant.
@@ -462,8 +504,8 @@ fn row(link: &Link, when: Option<u64>, remove: &str) -> String {
 
 pub fn history(store: &Store) -> String {
     format!(
-        r#"{}<h1>Historique</h1><div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
-        page_nav("history"),
+        r#"{}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
+        page_head("history"),
         history_list(store, "")
     )
 }
@@ -480,18 +522,24 @@ pub fn history_list(store: &Store, filter: &str) -> String {
         return "<p>Aucune page trouvée.</p>".into();
     }
     let rows = items.iter().take(300);
-    rows.map(|(url, v)| row(&Link { url: (*url).clone(), title: v.title.clone() }, Some(v.last), "hist-suppr"))
-        .collect()
+    rows.map(|(url, v)| {
+        row(&Link { url: (*url).clone(), title: v.title.clone(), ..Link::default() }, Some(v.last), "hist-suppr")
+    })
+    .collect()
 }
 
 pub fn bookmarks(store: &Store) -> String {
-    let list: String = store.bookmarks.iter().map(|b| row(b, None, "fav-suppr")).collect();
+    let mut marks: Vec<&Link> = store.bookmarks.iter().collect();
+    marks.sort_by_key(|b| b.folder.to_lowercase());
+    let mut list = String::new();
+    for group in marks.chunk_by(|a, b| a.folder == b.folder) {
+        if !group[0].folder.is_empty() {
+            _ = write!(list, "<h2>{}</h2>", esc(&group[0].folder));
+        }
+        list.extend(group.iter().map(|b| row(b, None, "fav-suppr")));
+    }
     let empty = "<p>Aucun favori. Cliquez sur l’étoile dans la barre d’adresse pour garder une page.</p>";
-    format!(
-        r#"{}<h1>Favoris</h1><div class="liste">{}</div>"#,
-        page_nav("bookmarks"),
-        if list.is_empty() { empty } else { &list }
-    )
+    format!(r#"{}<div class="liste">{}</div>"#, page_head("bookmarks"), if list.is_empty() { empty } else { &list })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -517,7 +565,7 @@ fn size(bytes: i64) -> String {
 }
 
 pub fn downloads(list: &[Download]) -> String {
-    let mut out = format!(r#"{}<h1>Téléchargements</h1><div class="liste">"#, page_nav("downloads"));
+    let mut out = format!(r#"{}<div class="liste">"#, page_head("downloads"));
     if list.is_empty() {
         out += "<p>Aucun téléchargement depuis l’ouverture de Ferrox.</p>";
     }
@@ -561,7 +609,7 @@ pub fn theme_grid(config: &Config) -> String {
 }
 
 /// Accents proposés en un clic.
-const ACCENTS: [&str; 8] = ["#e8703a", "#e5484d", "#f0a92b", "#46a758", "#12a594", "#3b8ff0", "#8b7cf6", "#e0559f"];
+const ACCENTS: [&str; 8] = ["#d66c46", "#e5484d", "#f0a92b", "#46a758", "#12a594", "#3b8ff0", "#8b7cf6", "#e0559f"];
 
 pub fn theme_editor(config: &Config) -> String {
     let mut theme = config.current_theme().clone();
@@ -616,83 +664,139 @@ fn module_grid(config: &Config) -> String {
     MODULES.iter().map(card).collect()
 }
 
-/// Rubriques de la page Réglages : identifiant, nom, icône.
-const SECTIONS: [(&str, &str, &str); 6] = [
-    ("modules", "Modules", "module"),
-    ("couleurs", "Couleurs", "drop"),
-    ("interface", "Interface", "max"),
-    ("accueil", "Nouvel onglet", "home"),
-    ("navigation", "Navigation", "url"),
-    ("avance", "Avancé", "code"),
-];
+struct Section {
+    id: &'static str,
+    name: &'static str,
+    icon: &'static str,
+    html: String,
+}
 
-/// Toutes les rubriques sont envoyées d'un coup ; pont.js montre celle choisie, ou les résultats du filtre.
-pub fn settings(config: &Config) -> String {
-    let row = |tag: &str, label: &str, help: &str, control: String| {
-        let help = if help.is_empty() { String::new() } else { format!("<small>{help}</small>") };
-        format!(r#"<{tag} class="reglage"><span>{label}{help}</span>{control}</{tag}>"#)
-    };
-    let setting = |label: &str, help: &str, control: String| row("label", label, help, control);
-    let check = |key: &str, on: bool| {
-        format!(r#"<input type="checkbox" data-i="regler:{key}"{}>"#, if on { " checked" } else { "" })
-    };
-    let range = |key: &str, value: u32, min: u32, max: u32, unit: &str| {
-        format!(
-            r#"<span class="curseur"><input type="range" data-i="regler:{key}" min="{min}" max="{max}" value="{value}"><output>{value}</output>{unit}</span>"#
-        )
-    };
-    // Choix côte à côte : tout est visible, un clic suffit.
-    let choice = |label: &str, help: &str, key: &str, value: &str, options: &[(&str, &str)]| {
-        let options: String = options
-            .iter()
-            .map(|(id, name)| {
-                let checked = if *id == value { " checked" } else { "" };
-                format!(
-                    r#"<label><input type="radio" name="{key}" value="{id}" data-i="regler:{key}"{checked}><span>{name}</span></label>"#
-                )
-            })
-            .collect();
-        row(
-            "div",
-            label,
-            help,
-            format!(r#"<span class="choix" role="radiogroup" aria-label="{label}">{options}</span>"#),
-        )
-    };
-    let field = |key: &str, value: &str, hint: &str| {
-        format!(
-            r#"<input class="champ" data-i="regler:{key}" value="{}" placeholder="{hint}" spellcheck="false">"#,
-            esc(value)
-        )
-    };
-    let mut engines: Vec<(&str, &str)> = nav::ENGINES.iter().map(|e| (e.0, e.1)).collect();
-    engines.push(("perso", "Autre"));
+fn card(title: &str, about: &str, content: &str) -> String {
+    let about = if about.is_empty() { String::new() } else { format!("<p>{about}</p>") };
+    format!(r#"<div class="carte"><h2>{title}</h2>{about}{content}</div>"#)
+}
 
-    let modules = format!(
-        r#"<p>Un clic change toute l’apparence. Vous pouvez ensuite tout retoucher dans les autres rubriques.</p><div class="modules">{}</div>"#,
-        module_grid(config)
-    );
-    let colors = format!(
-        r#"<div id="editeur">{}</div><div id="perso">{}</div><div id="themes" class="themes">{}</div>"#,
-        theme_editor(config),
-        theme_owner(config),
-        theme_grid(config),
-    );
-    let interface = [
+/// Une ligne de réglage. L'aide se déplie avec « ? ».
+fn line(tag: &str, label: &str, help: &str, control: &str) -> String {
+    let (button, help) = if help.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(
+                r#"<button type="button" class="aide" aria-expanded="false" aria-label="Aide : {label}">?</button>"#
+            ),
+            format!("<small hidden>{help}</small>"),
+        )
+    };
+    format!(r#"<{tag} class="reglage"><span>{label}</span>{button}{control}{help}</{tag}>"#)
+}
+
+fn setting(label: &str, help: &str, control: &str) -> String {
+    line("label", label, help, control)
+}
+
+fn check(key: &str, on: bool) -> String {
+    format!(r#"<input type="checkbox" data-i="regler:{key}"{}>"#, if on { " checked" } else { "" })
+}
+
+fn range(key: &str, value: u32, min: u32, max: u32, unit: &str) -> String {
+    format!(
+        r#"<span class="curseur"><input type="range" data-i="regler:{key}" min="{min}" max="{max}" value="{value}"><output>{value}</output>{unit}</span>"#
+    )
+}
+
+fn field(key: &str, value: &str, hint: &str) -> String {
+    format!(
+        r#"<input class="champ" data-i="regler:{key}" value="{}" placeholder="{hint}" spellcheck="false">"#,
+        esc(value)
+    )
+}
+
+/// Choix côte à côte : tout est visible, un clic suffit.
+fn choice(label: &str, help: &str, key: &str, value: &str, options: &[(&str, &str)]) -> String {
+    let options: String = options
+        .iter()
+        .map(|(id, name)| {
+            let checked = if *id == value { " checked" } else { "" };
+            format!(
+                r#"<label><input type="radio" name="{key}" value="{id}" data-i="regler:{key}"{checked}><span>{name}</span></label>"#
+            )
+        })
+        .collect();
+    line("div", label, help, &format!(r#"<span class="choix" role="radiogroup" aria-label="{label}">{options}</span>"#))
+}
+
+fn modules_section(config: &Config) -> String {
+    card(
+        "Modules",
+        "Un clic change toute l’apparence. Tout reste modifiable ensuite.",
+        &format!(r#"<div class="modules">{}</div>"#, module_grid(config)),
+    )
+}
+
+fn colors_section(config: &Config) -> String {
+    card(
+        "Couleurs",
+        "L’accent, puis chaque partie de l’interface.",
+        &format!(r#"<div id="editeur">{}</div><div id="perso">{}</div>"#, theme_editor(config), theme_owner(config)),
+    ) + &card("Thèmes", "", &format!(r#"<div id="themes" class="themes">{}</div>"#, theme_grid(config)))
+}
+
+fn wallpaper_section(config: &Config) -> String {
+    let import = r#"<span class="btn large">Importer un fond d’écran<input type="file" accept="image/*,video/*,.mkv" data-i="fond" aria-label="Importer un fond d’écran"></span><p id="retour-fond" role="status"></p>"#;
+    let rows = [
+        setting("Afficher le fond d’écran", "", &check("wallpaper", config.wallpaper)),
+        setting(
+            "Assombrir",
+            "Garde l’heure et les textes lisibles.",
+            &range("wallpaper_dim", config.wallpaper_dim, 0, 90, " %"),
+        ),
+    ]
+    .concat();
+    card(
+        "Votre fond",
+        "Image, GIF ou WebP animé, vidéo WebM, MP4 ou MOV, jusqu’à 1 Go. Les vidéos H.264 sont converties une fois pour toutes : gardez cette page ouverte pendant ce temps.",
+        import,
+    ) + &card("Son affichage", "Sur la page Nouvel onglet", &rows)
+}
+
+fn widgets_section(config: &Config) -> String {
+    let rows = [
+        setting(
+            "Barre de recherche",
+            "Utilise le moteur choisi dans Réglages, Navigation.",
+            &check("search", config.search),
+        ),
+        setting(
+            "Raccourcis",
+            "Vos sites, ajoutés un par un avec « + ». Ferrox n’en ajoute aucun de lui-même.",
+            &check("tiles", config.tiles),
+        ),
+        setting("Horloge", "L’heure et la date de votre ordinateur.", &check("clock", config.clock)),
+    ]
+    .concat();
+    card("Sur votre page", "Affichés dans le nouvel onglet", &rows)
+}
+
+fn interface_section(config: &Config) -> String {
+    let tabs = [
         choice(
-            "Position des onglets",
+            "Position",
             "",
             "side_tabs",
             if config.side_tabs { "true" } else { "false" },
             &[("false", "En haut"), ("true", "Sur le côté")],
         ),
         choice(
-            "Forme des onglets",
+            "Forme",
             "",
             "tab_style",
             &config.tab_style,
             &[("plein", "Intégrés"), ("detache", "Détachés"), ("souligne", "Soulignés")],
         ),
+    ]
+    .concat();
+    let text = [
         choice(
             "Densité",
             "",
@@ -700,48 +804,48 @@ pub fn settings(config: &Config) -> String {
             &config.density.to_string(),
             &[("0", "Compacte"), ("1", "Normale"), ("2", "Aérée")],
         ),
-        setting("Arrondi des angles", "", range("radius", config.radius, 0, 20, " px")),
-        setting("Taille du texte", "", range("font_size", config.font_size, 11, 18, " px")),
+        setting("Arrondi des angles", "", &range("radius", config.radius, 0, 20, " px")),
+        setting("Taille du texte", "", &range("font_size", config.font_size, 11, 18, " px")),
         setting(
             "Police",
-            "Nom d’une police installée. Vide : police du système.",
-            field("font", &config.font, "Police du système"),
+            "Poppins est fournie avec Ferrox. Sinon, le nom d’une police installée. Vide : police du système.",
+            &field("font", &config.font, "Police du système"),
         ),
+    ]
+    .concat();
+    let bars = [
         setting(
             "Barre de favoris",
             "Elle apparaît dès que vous ajoutez un favori avec l’étoile.",
-            check("bookmarks_bar", config.bookmarks_bar),
+            &check("bookmarks_bar", config.bookmarks_bar),
         ),
-        setting("Bouton d’accueil", "", check("home_button", config.home_button)),
+        setting("Bouton d’accueil", "", &check("home_button", config.home_button)),
         setting(
             "Barre de titre du système",
             "Prend effet au prochain démarrage.",
-            check("native_frame", config.native_frame),
+            &check("native_frame", config.native_frame),
         ),
     ]
     .concat();
-    let start = [
-        setting("Horloge", "", check("clock", config.clock)),
-        setting(
-            "Choisir une image de fond",
-            "JPEG, PNG, WebP ou AVIF, 15 Mo au maximum.",
-            r#"<span class="btn">Parcourir…<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" data-i="fond"></span>"#.into(),
-        ),
-        setting("Afficher l’image de fond", "", check("wallpaper", config.wallpaper)),
-        setting("Assombrir l’image", "", range("wallpaper_dim", config.wallpaper_dim, 0, 90, " %")),
-        r#"<p id="retour-fond" role="status"></p>"#.into(),
-    ]
-    .concat();
-    let browsing = [
-        choice("Moteur de recherche", "", "engine", &config.engine, &engines),
+    card("Onglets", "", &tabs) + &card("Texte et formes", "", &text) + &card("Barres", "", &bars)
+}
+
+fn browsing_section(config: &Config) -> String {
+    let mut engines: Vec<(&str, &str)> = nav::ENGINES.iter().map(|e| (e.0, e.1)).collect();
+    engines.push(("perso", "Autre"));
+    let search = [
+        choice("Moteur", "", "engine", &config.engine, &engines),
         setting(
             "Adresse de l’autre moteur",
             "En https://, où %s remplace la recherche. Utilisée si « Autre » est choisi.",
-            field("custom_engine", &config.custom_engine, "https://exemple.fr/?q=%s"),
+            &field("custom_engine", &config.custom_engine, "https://exemple.fr/?q=%s"),
         ),
-        setting("Page d’accueil", "Vide : page Nouvel onglet.", field("home", &config.home, "ferrox://newtab")),
-        setting("Rouvrir les onglets au démarrage", "", check("restore", config.restore)),
-        setting("Demander où enregistrer chaque fichier", "", check("ask_download", config.ask_download)),
+    ]
+    .concat();
+    let tabs = [
+        setting("Page d’accueil", "Vide : page Nouvel onglet.", &field("home", &config.home, "ferrox://newtab")),
+        setting("Rouvrir les onglets au démarrage", "", &check("restore", config.restore)),
+        setting("Demander où enregistrer chaque fichier", "", &check("ask_download", config.ask_download)),
         choice(
             "Mettre en veille les onglets inactifs",
             "Libère leur mémoire. Un onglet qui joue du son, utilise le micro ou contient un formulaire commencé reste actif.",
@@ -751,24 +855,91 @@ pub fn settings(config: &Config) -> String {
         ),
     ]
     .concat();
-    let shared = serde_json::to_string_pretty(config.current_theme()).unwrap_or_default();
-    let advanced = format!(
-        r#"<div class="reglage haut"><span>CSS personnalisé<small>Appliqué à toute l’interface de Ferrox, pas aux sites. Cette page-ci l’ignore : vous pourrez toujours revenir le corriger.</small></span><textarea data-i="regler:css" spellcheck="false" aria-label="CSS personnalisé" placeholder=".onglet {{ font-weight: 600 }}">{}</textarea></div><div class="reglage haut"><span>Partager un thème<small>Copiez ce texte pour partager le thème actuel, ou collez celui d’un autre puis importez-le.</small></span><textarea id="partage" spellcheck="false" aria-label="Thème au format JSON">{}</textarea><div class="actions"><button class="btn fort" data-a="theme-import" data-lit="partage">Importer ce thème</button><span id="retour" role="status"></span></div></div>"#,
-        esc(&config.css),
-        esc(&shared)
-    );
+    card("Moteur de recherche", "", &search) + &card("Onglets et fichiers", "", &tabs)
+}
 
-    let mut menu = String::new();
-    let mut body = String::new();
-    for ((id, name, image), content) in
-        SECTIONS.into_iter().zip([modules, colors, interface, start, browsing, advanced])
-    {
-        _ = write!(menu, r#"<button id="aller-{id}" data-rubrique="{id}">{}{name}</button>"#, icon(image));
-        _ = write!(body, r#"<section data-nom="{id}" hidden><h2>{name}</h2>{content}</section>"#);
-    }
+fn import_section(sources: &[Source]) -> String {
+    let found: String = sources
+        .iter()
+        .map(|s| {
+            let id = esc(&s.id);
+            let button = format!(r#"<button class="btn fort" data-a="importer" data-v="{id}">Importer</button>"#);
+            line("div", &esc(&s.name), "", &button)
+        })
+        .collect();
+    let none = "<p>Ni Chrome, ni Brave, ni Edge n’a été trouvé sur cet ordinateur.</p>";
+    let file = r#"<span class="btn">Parcourir…<input type="file" multiple accept=".html,.htm,.json" data-i="import-fichier"></span>"#;
+    let rows = format!(
+        r#"<p id="retour-import" role="status"></p>{}{}"#,
+        if found.is_empty() { none } else { &found },
+        setting(
+            "Depuis un fichier",
+            "Favoris exportés par n’importe quel navigateur (.html), ou historique Chrome obtenu avec Google Takeout (.json).",
+            file,
+        ),
+    );
+    card(
+        "Importer",
+        "Favoris et historique d’un autre navigateur. Rien n’est envoyé sur Internet. Les mots de passe et les connexions aux sites ne peuvent pas être repris.",
+        &rows,
+    )
+}
+
+fn advanced_section(config: &Config) -> String {
+    let shared = serde_json::to_string_pretty(config.current_theme()).unwrap_or_default();
+    card(
+        "CSS personnalisé",
+        "Appliqué à toute l’interface de Ferrox, pas aux sites. Cette page-ci l’ignore : vous pourrez toujours revenir le corriger.",
+        &format!(
+            r#"<textarea data-i="regler:css" spellcheck="false" aria-label="CSS personnalisé" placeholder=".onglet {{ font-weight: 600 }}">{}</textarea>"#,
+            esc(&config.css)
+        ),
+    ) + &card(
+        "Partager un thème",
+        "Copiez ce texte pour partager le thème actuel, ou collez celui d’un autre puis importez-le.",
+        &format!(
+            r#"<textarea id="partage" spellcheck="false" aria-label="Thème au format JSON">{}</textarea><div class="actions"><button class="btn fort" data-a="theme-import" data-lit="partage">Importer ce thème</button><span id="retour" role="status"></span></div>"#,
+            esc(&shared)
+        ),
+    )
+}
+
+/// Boutons des rubriques et rubriques. Tout est envoyé d'un coup ; pont.js montre celle choisie.
+fn sections(list: Vec<Section>) -> (String, String) {
+    list.into_iter().fold(Default::default(), |(mut menu, mut body), Section { id, name, icon: image, html }| {
+        let image = if image.is_empty() { String::new() } else { icon(image) };
+        _ = write!(menu, r#"<button id="aller-{id}" data-rubrique="{id}">{image}{name}</button>"#);
+        _ = write!(body, r#"<section data-nom="{id}" aria-label="{name}" hidden>{html}</section>"#);
+        (menu, body)
+    })
+}
+
+pub fn settings(config: &Config, sources: &[Source]) -> String {
+    let (menu, body) = sections(vec![
+        Section { id: "modules", name: "Modules", icon: "module", html: modules_section(config) },
+        Section { id: "couleurs", name: "Couleurs", icon: "drop", html: colors_section(config) },
+        Section { id: "fonds", name: "Fond d’écran", icon: "image", html: wallpaper_section(config) },
+        Section { id: "widgets", name: "Nouvel onglet", icon: "home", html: widgets_section(config) },
+        Section { id: "interface", name: "Interface", icon: "max", html: interface_section(config) },
+        Section { id: "navigation", name: "Navigation", icon: "url", html: browsing_section(config) },
+        Section { id: "importer", name: "Importer", icon: "down", html: import_section(sources) },
+        Section { id: "avance", name: "Avancé", icon: "code", html: advanced_section(config) },
+    ]);
     format!(
-        r#"{}<h1>Réglages</h1><div class="volets"><aside><input id="filtre" type="search" class="champ" placeholder="Chercher un réglage" aria-label="Chercher un réglage" autocomplete="off">{menu}</aside><div class="rubriques">{body}<p id="rien" hidden>Aucun réglage ne correspond.</p></div></div>"#,
-        page_nav("settings")
+        r#"{}<div class="volets"><aside><input id="filtre" type="search" class="champ" placeholder="Chercher un réglage" aria-label="Chercher un réglage" autocomplete="off">{menu}</aside><div class="rubriques">{body}<p id="rien" hidden>Aucun réglage ne correspond.</p></div></div>"#,
+        page_head("settings")
+    )
+}
+
+/// Panneau de la page Nouvel onglet : l'essentiel, avec le résultat visible derrière.
+pub fn panel(config: &Config) -> String {
+    let (menu, body) = sections(vec![
+        Section { id: "fonds", name: "Fonds", icon: "", html: wallpaper_section(config) },
+        Section { id: "widgets", name: "Widgets", icon: "", html: widgets_section(config) },
+        Section { id: "style", name: "Style", icon: "", html: modules_section(config) + &colors_section(config) },
+    ]);
+    format!(
+        r#"{BRAND}<nav>{menu}</nav><div class="rubriques">{body}</div><footer><button class="btn large" data-a="ici:settings">Tous les réglages</button></footer>"#
     )
 }
 
@@ -785,6 +956,7 @@ mod tests {
         store.visit(EVIL);
         store.toggle_bookmark(EVIL, EVIL);
         store.config.css = "</style><script>".into();
+        store.config.shortcuts = vec![Link { url: EVIL.into(), title: EVIL.into(), folder: String::new() }];
         store.config.font = "x;}</style>".into();
         let download =
             Download { id: 1, path: EVIL.into(), percent: 0, received: 0, total: 0, state: DlState::Running };
@@ -800,7 +972,8 @@ mod tests {
             history(&store),
             bookmarks(&store),
             downloads(&[download]),
-            settings(&store.config),
+            settings(&store.config, &[]),
+            panel(&store.config),
             css(&store.config, true),
         ]
         .concat();

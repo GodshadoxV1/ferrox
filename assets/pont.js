@@ -13,23 +13,28 @@
 
   // Page Réglages : une rubrique à la fois, ou tout ce qui correspond au texte cherché.
   const settings = document.documentElement.dataset.vue === "settings";
-  let section = "modules", query = "";
+  const newtab = document.documentElement.dataset.vue === "newtab";
+  let section = newtab ? "fonds" : "modules", query = "";
   const plain = (text) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const sort = () => {
     const words = plain(query).split(/\s+/).filter(Boolean);
     const hit = (el) => { const text = plain(el.textContent); return words.every((w) => text.includes(w)); };
     let found = false;
     for (const part of document.querySelectorAll("section[data-nom]")) {
-      const whole = words.length > 0 && hit(part.querySelector("h2"));
-      let any = whole;
-      for (const el of part.querySelectorAll(".reglage, .module, .theme")) {
-        el.hidden = !whole && !hit(el);
-        any ||= !el.hidden;
+      let any = false;
+      for (const card of part.querySelectorAll(".carte")) {
+        const whole = hit(card.querySelector("h2"));
+        card.hidden = !whole;
+        for (const el of card.querySelectorAll(".reglage, .module, .theme")) {
+          el.hidden = !whole && !hit(el);
+          if (!el.hidden) card.hidden = false;
+        }
+        any ||= !card.hidden;
       }
       part.hidden = words.length ? !any : part.dataset.nom !== section;
       found ||= !part.hidden;
     }
-    $("rien").hidden = found;
+    if (settings) $("rien").hidden = found;
     for (const el of document.querySelectorAll("[data-rubrique]")) {
       const here = !words.length && el.dataset.rubrique === section;
       el.classList.toggle("ici", here);
@@ -42,7 +47,7 @@
     for (const [id, html] of Object.entries(regions)) {
       const el = $(id);
       // Les réglages ont pu être modifiés à l'écran depuis : même HTML ne veut pas dire même état.
-      if (!el || (el._html === html && !settings)) continue;
+      if (!el || (el._html === html && !settings && id !== "panneau")) continue;
       if (dragged && el.contains(dragged)) { waiting[id] = html; continue; }
       const focus = el.contains(document.activeElement) && document.activeElement.id;
       el._html = html;
@@ -52,7 +57,8 @@
       if (auto) { auto.focus(); auto.select?.(); }
       el.querySelector(".actif")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-    if (settings && $("filtre")) { $("filtre").value = query; sort(); }
+    if (settings && $("filtre")) $("filtre").value = query;
+    if (settings || regions.panneau) sort();
   };
 
   window.F = {
@@ -70,14 +76,98 @@
     },
   };
 
+  // Fond d'écran : envoi par morceaux, puis conversion si Chromium ne sait pas lire la vidéo.
+  const post = async (path, body) => {
+    const answer = await fetch(path, { method: "POST", headers: { "X-Ferrox": token }, body });
+    if (!answer.ok) throw new Error(await answer.text() || "Import interrompu.");
+    return answer;
+  };
+  const readable = async (file) => {
+    if (await createImageBitmap(file).then((image) => (image.close(), true), () => false)) return true;
+    const video = document.createElement("video");
+    video.muted = true;
+    video.src = URL.createObjectURL(file);
+    const ok = await new Promise((done) => {
+      video.onloadeddata = () => done(video.videoWidth > 0);
+      video.onerror = () => done(false);
+    });
+    URL.revokeObjectURL(video.src);
+    return ok;
+  };
+  const convert = async (say) => {
+    let encoder, failure, stored = Promise.resolve(), count = 0;
+    try {
+      for (;;) {
+        const answer = await post("/film-image");
+        if (answer.status === 204) break;
+        const info = (name) => +answer.headers.get(name);
+        const w = info("X-Largeur"), h = info("X-Hauteur"), total = info("X-Total");
+        const frame = new VideoFrame(await answer.arrayBuffer(), { format: "I420", codedWidth: w, codedHeight: h, timestamp: info("X-Instant") });
+        if (!encoder) {
+          const scale = Math.min(1, 1920 / Math.max(w, h)), even = (n) => Math.round(n * scale / 2) * 2;
+          const width = even(w), height = even(h), rate = total * 1000 / info("X-Duree") || 30;
+          encoder = new VideoEncoder({
+            output: (chunk) => {
+              const data = new Uint8Array(chunk.byteLength);
+              chunk.copyTo(data);
+              const path = `/film-bloc?t=${chunk.timestamp}&k=${+(chunk.type === "key")}&l=${width}&h=${height}`;
+              stored = stored.then(() => post(path, data)).catch((e) => { failure ??= e; });
+            },
+            error: (e) => { failure ??= e; },
+          });
+          encoder.configure({ codec: "vp09.00.51.08", width, height, framerate: rate, latencyMode: "realtime",
+            bitrate: Math.min(16e6, Math.max(1e6, width * height * rate * .12)) });
+        }
+        if (failure) throw failure;
+        encoder.encode(frame, { keyFrame: count++ % 120 === 0 });
+        frame.close();
+        while (encoder.encodeQueueSize > 4 && !failure) await new Promise((done) => setTimeout(done, 5));
+        if (failure) throw failure;
+        say(`Conversion de la vidéo : ${Math.round(count / total * 100)} %`);
+      }
+      await encoder?.flush();
+      await stored;
+      if (failure) throw failure;
+    } finally { if (encoder?.state === "configured") encoder.close(); }
+  };
+  let importing = false;
+  const wallpaper = async (file) => {
+    const say = (text) => { const el = $("retour-fond"); if (el) el.textContent = text; };
+    if (importing) return;
+    importing = true;
+    try {
+      const STEP = 4 << 20;
+      for (let at = 0; at === 0 || at < file.size; at += STEP) {
+        await post(at ? "/fond-suite" : "/fond-debut", await file.slice(at, at + STEP).arrayBuffer());
+        say(`Copie : ${Math.round(Math.min(1, (at + STEP) / file.size) * 100)} %`);
+      }
+      const ok = await readable(file);
+      if (!ok) await convert(say);
+      send("fond", { v: ok ? "" : "film" });
+    } catch (e) { say(e.message); } finally { importing = false; }
+  };
+
   const popup = document.documentElement.dataset.vue === "pop";
   document.addEventListener(popup ? "mousedown" : "click", (e) => {
     const link = e.target.closest("[data-rubrique]");
-    if (link) { section = link.dataset.rubrique; query = $("filtre").value = ""; sort(); return scrollTo(0, 0); }
+    if (link) {
+      section = link.dataset.rubrique;
+      query = "";
+      if (settings) $("filtre").value = "";
+      sort();
+      return (newtab ? $("panneau").querySelector(".rubriques") : window).scrollTo(0, 0);
+    }
+    const help = e.target.closest(".aide");
+    if (help) {
+      e.preventDefault(); // dans un <label>, le clic changerait aussi le réglage
+      const text = help.parentElement.querySelector("small");
+      text.hidden = !text.hidden;
+      return help.setAttribute("aria-expanded", String(!text.hidden));
+    }
     const el = e.target.closest("[data-a]");
     if (!el || e.button) return;
     const box = el.getBoundingClientRect();
-    if (el.dataset.lit) return send(el.dataset.a, { ...args(el), v: $(el.dataset.lit).value });
+    if (el.dataset.lit) return send(el.dataset.a, { ...args(el), v: el.dataset.lit.split(" ").map((id) => $(id).value).join("\n") });
     send(el.dataset.a, { ...args(el), x: Math.round(box.right), y: Math.round(box.bottom) });
   });
   document.addEventListener("auxclick", (e) => {
@@ -87,11 +177,10 @@
   document.addEventListener("input", (e) => {
     const el = e.target;
     if (el.type === "file") {
-      const file = el.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => send(el.dataset.i, { v: reader.result });
-      return reader.readAsDataURL(file);
+      const files = [...el.files];
+      el.value = ""; // choisir deux fois le même fichier doit marcher
+      if (el.dataset.i === "fond") return files[0] && wallpaper(files[0]);
+      return files.forEach((file) => file.text().then((v) => send(el.dataset.i, { v })));
     }
     if (el.id === "filtre") { query = el.value; return sort(); }
     if (!el.dataset.i) return;
@@ -140,6 +229,36 @@
       $("date").textContent = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
     };
     setInterval(tick, 5000);
+    const drawer = (open) => {
+      const panel = $("panneau");
+      if (open === !panel.inert) return;
+      panel.inert = !open;
+      $("tiroir").setAttribute("aria-expanded", String(open));
+      (open ? panel.querySelector("nav button") : $("tiroir"))?.focus({ preventScroll: true });
+    };
+    $("tiroir").addEventListener("click", () => drawer($("panneau").inert));
+    $("contenu").addEventListener("pointerdown", () => { if (!$("panneau").inert) { $("panneau").inert = true; $("tiroir").setAttribute("aria-expanded", "false"); } });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") drawer(false); });
+    // Icône d'un raccourci : elle ne remplace l'initiale qu'une fois chargée.
+    document.addEventListener("load", (e) => e.target.closest?.(".logo")?.classList.add("vu"), true);
+    // Le bouton du formulaire envoie déjà tout : pas de navigation.
+    document.addEventListener("submit", (e) => e.preventDefault());
+    // Hors de #contenu, que chaque réglage redessine : la vidéo ne repart pas de zéro.
+    const film = () => {
+      const root = document.documentElement, box = $("film");
+      const version = root.classList.contains("film") ? getComputedStyle(root).getPropertyValue("--film") : "";
+      if (box.dataset.version === version) return;
+      box.dataset.version = version;
+      box.replaceChildren();
+      if (!version) return;
+      const video = document.createElement("video");
+      Object.assign(video, { muted: true, loop: true, playsInline: true, src: `/fond?${version}` });
+      video.autoplay = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      box.append(video);
+    };
+    film();
+    const css = window.F.css;
+    window.F.css = (...args) => { css(...args); film(); };
     const base = patch;
     window.F.patch = (r) => { base(r); tick(); };
   }

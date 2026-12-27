@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const MAX_HISTORY: usize = 10_000;
+const MAX_HISTORY: usize = 20_000;
 
 /// Dossier de données (`FERROX_DATA` permet un profil séparé, utilisé par les tests).
 pub fn data_dir() -> &'static Path {
@@ -82,7 +82,7 @@ impl Theme {
         static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
         THEMES.get_or_init(|| {
             vec![
-                Theme::new("ferrox", "Ferrox", ["#171514", "#211e1c", "#2d2926", "#ede6df", "#e8703a"]),
+                Theme::new("ferrox", "Ferrox", ["#170f0a", "#241a12", "#33281f", "#fff5e9", "#d66c46"]),
                 Theme::new("papier", "Papier", ["#dcd7cc", "#f4f1ea", "#ffffff", "#2b2822", "#a63d2f"]),
                 Theme::new("givre", "Givre", ["#cfd9e2", "#eef3f7", "#ffffff", "#1d2a36", "#1f6fb2"]),
                 Theme::new("nord", "Nord", ["#242933", "#2e3440", "#3b4252", "#e5e9f0", "#88c0d0"]),
@@ -159,9 +159,18 @@ pub struct Config {
     pub density: u32,
     pub css: String,
     pub wallpaper: bool,
+    /// Le fond est une vidéo, pas une image.
+    pub wallpaper_video: bool,
     pub wallpaper_dim: u32,
     pub wallpaper_version: u64,
     pub clock: bool,
+    pub search: bool,
+    pub tiles: bool,
+    /// Raccourcis de la page Nouvel onglet, ajoutés à la main.
+    pub shortcuts: Vec<Link>,
+    /// Version de l'apparence de base ; absente (0) avant la 0.3.
+    #[serde(default)]
+    pub look: u32,
     pub restore: bool,
     pub sleep_minutes: u32,
     pub ask_download: bool,
@@ -181,15 +190,20 @@ impl Default for Config {
             bookmarks_bar: true,
             home_button: false,
             tab_style: "plein".into(),
-            font: String::new(),
+            font: "Poppins".into(),
             font_size: 13,
-            radius: 8,
+            radius: 12,
             density: 1,
             css: String::new(),
             wallpaper: false,
+            wallpaper_video: false,
             wallpaper_dim: 35,
             wallpaper_version: 0,
             clock: true,
+            search: true,
+            tiles: true,
+            shortcuts: Vec::new(),
+            look: 1,
             restore: true,
             sleep_minutes: 30,
             ask_download: false,
@@ -230,10 +244,13 @@ pub struct Visit {
     pub last: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub url: String,
     pub title: String,
+    /// Vide : favori de la barre.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -255,6 +272,13 @@ impl Store {
     pub fn load(dir: &Path) -> Self {
         let mut config: Config = read(&dir.join("reglages.json"));
         config.custom_themes.retain(Theme::is_valid);
+        if config.look == 0 {
+            config.look = 1;
+            // Apparence d'origine jamais retouchée : elle suit la nouvelle. Sinon, on garde les choix faits.
+            if (config.module.as_str(), config.radius, config.font.as_str()) == ("ferrox", 8, "") {
+                (config.radius, config.font) = (12, "Poppins".into());
+            }
+        }
         Self {
             dir: dir.into(),
             config,
@@ -276,11 +300,15 @@ impl Store {
         let entry = self.history.entry(url.into()).or_insert(Visit { title: String::new(), count: 0, last: 0 });
         entry.count += 1;
         entry.last = now();
+        self.trim_history();
+    }
+
+    pub fn trim_history(&mut self) {
         if self.history.len() > MAX_HISTORY {
             // Purge par lot de 10 % pour ne pas trier à chaque visite.
             let mut ages: Vec<u64> = self.history.values().map(|v| v.last).collect();
             ages.sort_unstable();
-            let limit = ages[MAX_HISTORY / 10];
+            let limit = ages[ages.len() - MAX_HISTORY * 9 / 10];
             self.history.retain(|_, v| v.last > limit);
         }
     }
@@ -293,7 +321,7 @@ impl Store {
         if self.is_bookmarked(url) {
             self.bookmarks.retain(|b| b.url != url);
         } else {
-            self.bookmarks.push(Link { url: url.into(), title: title.into() });
+            self.bookmarks.push(Link { url: url.into(), title: title.into(), ..Link::default() });
         }
     }
 }
@@ -348,7 +376,22 @@ mod tests {
         config.editable_theme().bar = "#ffffff".into();
         assert_eq!((config.custom_themes.len(), config.theme.as_str()), (1, "perso-1"));
         assert!(!config.current_theme().is_dark());
-        assert_eq!(Theme::builtin()[0].accent, "#e8703a");
+        assert_eq!(Theme::builtin()[0].accent, "#d66c46");
+    }
+
+    #[test]
+    fn untouched_look_follows_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("ferrox-look-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let load = |json: &str| {
+            fs::write(dir.join("reglages.json"), json).unwrap();
+            let config = Store::load(&dir).config;
+            (config.radius, config.font, config.look)
+        };
+        assert_eq!(load(r#"{"module":"ferrox","radius":8,"font":""}"#), (12, "Poppins".into(), 1));
+        assert_eq!(load(r#"{"module":"ferrox","radius":3,"font":""}"#), (3, String::new(), 1));
+        assert_eq!(load(r#"{"module":"ferrox","radius":8,"font":"","look":1}"#), (8, String::new(), 1));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

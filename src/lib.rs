@@ -1,7 +1,9 @@
 //! Ferrox : navigateur Chromium personnalisable.
 
 mod app;
+mod film;
 mod handlers;
+mod import;
 #[cfg(target_os = "macos")]
 mod mac;
 mod modules;

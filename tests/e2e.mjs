@@ -175,8 +175,8 @@ await check("réglages : modules, rubriques et recherche", async () => {
   // Retoucher puis revenir : les commandes doivent suivre le module, pas garder la retouche.
   await type(SET, '[data-i="regler:radius"]', "19");
   await click(SET, "#module-ferrox");
-  await until("ferrox", async () => /mod-ferrox(?!.*vertical).*#211e1c/.test(await look()));
-  await until("curseur", () => js(SET, `document.querySelector('[data-i="regler:radius"]').value === "8"`));
+  await until("ferrox", async () => /mod-ferrox(?!.*vertical).*#241a12/.test(await look()));
+  await until("curseur", () => js(SET, `document.querySelector('[data-i="regler:radius"]').value === "12"`));
   const shown = () => js(SET, `[...document.querySelectorAll("section:not([hidden])")].map(s => s.dataset.nom).join()`);
   await click(SET, "#aller-navigation");
   assert.equal(await shown(), "navigation");
@@ -188,11 +188,61 @@ await check("réglages : modules, rubriques et recherche", async () => {
   await type(SET, "#filtre", "");
   assert.equal(await shown(), "navigation");
 });
-await check("image de fond", async () => {
-  await js(SET, `(async () => { const c = new OffscreenCanvas(8, 8); c.getContext("2d").fillRect(0, 0, 8, 8);
-    const f = new File([await c.convertToBlob()], "a.png", { type: "image/png" }), d = new DataTransfer(); d.items.add(f);
-    const i = document.querySelector("[type=file]"); i.files = d.files; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-  await until("fichier", () => existsSync(join(data, "fond")) && readFileSync(join(data, "fond")).subarray(1, 4).toString() === "PNG");
+const pick = (selector, name, type, bytes) => js(SET, `(() => {
+    const bytes = Uint8Array.from(atob("${Buffer.from(bytes).toString("base64")}"), c => c.charCodeAt(0));
+    const d = new DataTransfer(), i = document.querySelector(${JSON.stringify(selector)});
+    d.items.add(new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+    i.files = d.files; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+const FOND = '[data-i="fond"]';
+const stored = () => existsSync(join(data, "fond")) ? readFileSync(join(data, "fond")) : Buffer.alloc(0);
+await check("fond d’écran : image animée, puis vidéo H.264 convertie et lue en boucle", async () => {
+  // GIF 1×1 de deux images.
+  const gif = Buffer.from("R0lGODlhAQABAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==", "base64");
+  await pick(FOND, "a.gif", "image/gif", gif);
+  await until("gif", () => stored().equals(gif));
+  await pick(FOND, "piege.mp4", "video/mp4", Buffer.from("<html><script>alert(1)</script>"));
+  await until("refus", () => js(SET, `/Format non reconnu/.test(document.querySelector("#retour-fond").textContent)`));
+  assert.ok(stored().equals(gif), "un fichier refusé a remplacé le fond");
+  await pick(FOND, "a.mp4", "video/mp4", readFileSync(new URL("film.mp4", import.meta.url)));
+  await until("webm", () => stored().readUInt32BE(0) === 0x1A45DFA3, 15000);
+  await act("nouveau");
+  const NEW = "ferrox://newtab", video = (e) => js(NEW, `(() => { const v = document.querySelector("#film video"); return ${e}; })()`);
+  await until("lecture", () => video(`v.videoWidth === 64 && !v.paused && v.currentTime > .3`));
+  assert.ok(Math.abs(await video("v.duration") - 2) < .15, `durée ${await video("v.duration")}`);
+  await js(NEW, `new Promise((r) => { const v = document.querySelector("#film video"); let last = 0; v.ontimeupdate = () => { if (v.currentTime < last) r(); last = v.currentTime; }; })`);
+  await act("fermer-actif");
+  await type(SET, '[data-i="regler:wallpaper"]', false);
+});
+await check("nouvel onglet : panneau et raccourcis choisis à la main", async () => {
+  const NEW = "ferrox://newtab";
+  await act("nouveau");
+  await until("panneau", () => js(NEW, `!!document.querySelector("#panneau .carte")`));
+  assert.ok(await js(NEW, `document.querySelector("#panneau").inert && document.querySelectorAll("div.raccourci").length === 0`));
+  await click(NEW, "#tiroir");
+  await click(NEW, "#panneau [data-rubrique=widgets]");
+  await click(NEW, "#panneau section:not([hidden]) .aide");
+  assert.deepEqual(await js(NEW, `[document.querySelector("#panneau").inert, document.querySelector("#panneau section:not([hidden]) small").hidden, document.querySelector('[data-i="regler:search"]').checked]`), [false, false, true]);
+  await type(NEW, '#panneau [data-i="regler:clock"]', false);
+  await until("sans horloge", () => js(NEW, `!document.querySelector("#heure") && !document.querySelector("#panneau").inert`));
+  await type(NEW, '#panneau [data-i="regler:clock"]', true);
+  await until("horloge", () => js(NEW, `!!document.querySelector("#heure")`));
+  const add = async (url, name) => {
+    await js(NEW, `document.querySelector("#ajout-url").value = ${JSON.stringify(url)}; document.querySelector("#ajout-nom").value = ${JSON.stringify(name)}; 0`);
+    await click(NEW, "#ajout .btn");
+  };
+  await add("javascript:alert(1)", "piège");
+  await add("exemple.fr/a", "<b>Exemple</b>");
+  await until("raccourci", () => js(NEW, `document.querySelectorAll("div.raccourci").length === 1`));
+  assert.match(await js(NEW, `document.querySelector("div.raccourci button").dataset.v + document.querySelector("div.raccourci .coupe").textContent`), /^https?:\/\/exemple\.fr\/a<b>Exemple<\/b>$/);
+  await click(NEW, ".raccourci .x");
+  await until("retiré", () => js(NEW, `document.querySelectorAll("div.raccourci").length === 0`));
+  await act("fermer-actif");
+});
+await check("importe des favoris exportés, avec leurs dossiers", async () => {
+  const html = `<DL><p><DT><A HREF="https://importe.fr/">Importé</A><DT><H3>Dev</H3><DL><p><DT><A HREF="https://dev.fr/">Dev</A></DL></DL>`;
+  await pick('[data-i="import-fichier"]', "favoris.html", "text/html", html);
+  await until("réponse", () => js(SET, `/2 favoris et 0 pages/.test(document.querySelector("#retour-import").textContent)`));
+  assert.match(await top(`document.querySelector("#favoris").textContent`), /Importé(?!.*Dev)/);
 });
 await check("un site ne peut ni lire ni piloter l’interface", async () => {
   await act("nouveau");

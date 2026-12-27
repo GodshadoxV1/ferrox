@@ -2,9 +2,9 @@
 
 use crate::{
     handlers::{FULLSCREEN, MainWindow, NEXT_ID, NUMBERS, QUITTING, TabClient, TabView, is_page},
-    modules,
+    import, modules,
     nav::{self, Suggestion},
-    scheme::{CONFIG, Factory, Msg, SCHEME, text},
+    scheme::{self, CONFIG, Factory, Msg, SCHEME, text},
     store::{Link, Store, Theme, data_dir, rgb},
     view::{self, DlState, Download, TabInfo},
 };
@@ -31,7 +31,6 @@ pub const SIDE_W: i32 = 236;
 pub static TOP_H: AtomicI32 = AtomicI32::new(120);
 
 const NEWTAB: &str = "ferrox://newtab/";
-const MAX_WALLPAPER: usize = 15_000_000;
 
 pub enum Ev {
     Ready(Vec<String>),
@@ -703,7 +702,7 @@ impl App {
         self.detach(&tab);
         self.bands.retain(|b| b.tab() != id);
         if !tab.info.private && !tab.info.url.is_empty() && !self.leaving {
-            self.closed.push(Link { url: tab.info.url.clone(), title: tab.info.title.clone() });
+            self.closed.push(Link { url: tab.info.url.clone(), title: tab.info.title.clone(), ..Link::default() });
             if self.closed.len() > 25 {
                 self.closed.remove(0);
             }
@@ -914,32 +913,44 @@ impl App {
         }
     }
 
-    fn render(&self, tab: &Tab) {
+    /// `with_panel` : redessiner aussi le panneau de la page Nouvel onglet. Pas pendant un réglage :
+    /// cela remplacerait le curseur que l'utilisateur est en train de déplacer.
+    fn render(&self, tab: &Tab, with_panel: bool) {
         let html = match tab.page() {
             _ if tab.error.is_some() => {
                 let (url, reason) = tab.error.as_ref().expect("vérifié");
                 view::error(url, reason)
             }
             Some("newtab") => view::newtab(&self.store, tab.info.private),
-            Some("settings") => view::settings(&self.store.config),
+            Some("settings") => view::settings(&self.store.config, &import::sources()),
             Some("history") => view::history(&self.store),
             Some("bookmarks") => view::bookmarks(&self.store),
             Some("downloads") => view::downloads(&self.downloads.iter().map(|d| d.0.clone()).collect::<Vec<_>>()),
             _ => return,
         };
-        run_in_tab(tab, &format!("window.F?.patch({})", json(&HashMap::from([("contenu", html)]))));
+        let mut regions = HashMap::from([("contenu", html)]);
+        if with_panel && tab.page() == Some("newtab") && !tab.info.private {
+            regions.insert("panneau", view::panel(&self.store.config));
+        }
+        run_in_tab(tab, &format!("window.F?.patch({})", json(&regions)));
     }
 
     /// Appelé quand la page est prête et quand le moteur l'a adoptée : l'ordre des deux varie.
     fn render_tab(&self, id: u32) {
         if let Some(tab) = self.tabs.iter().find(|t| t.info.id == id) {
-            self.render(tab);
+            self.render(tab, true);
         }
     }
 
     fn render_pages(&self, name: &str) {
         for tab in self.tabs.iter().filter(|t| t.page() == Some(name)) {
-            self.render(tab);
+            self.render(tab, false);
+        }
+    }
+
+    fn render_settings(&self) {
+        for tab in self.tabs.iter().filter(|t| matches!(t.page(), Some("settings" | "newtab"))) {
+            self.render(tab, true);
         }
     }
 
@@ -967,7 +978,7 @@ impl App {
 
     fn update_settings(&self, regions: &[(&str, String)]) {
         let regions: HashMap<_, _> = regions.iter().map(|(id, html)| (*id, html)).collect();
-        for tab in self.tabs.iter().filter(|t| t.page() == Some("settings")) {
+        for tab in self.tabs.iter().filter(|t| matches!(t.page(), Some("settings" | "newtab"))) {
             run_in_tab(tab, &format!("F.patch({})", json(&regions)));
         }
     }
@@ -1306,7 +1317,7 @@ impl App {
             "module" => {
                 modules::apply(&mut self.store.config, &msg.v);
                 self.restyle();
-                self.render_pages("settings");
+                self.render_settings();
             }
             "accent" => {
                 if self.set_color("accent", &msg.v) {
@@ -1338,18 +1349,39 @@ impl App {
                 self.update_settings(&[("retour", answer.into())]);
             }
             "fond" => {
-                let answer = match save_wallpaper(&msg.v) {
-                    Ok(()) => {
+                let answer = match scheme::adopt_wallpaper(msg.v == "film") {
+                    Ok(video) => {
                         self.store.config.wallpaper = true;
+                        self.store.config.wallpaper_video = video;
                         self.store.config.wallpaper_version += 1;
                         self.restyle();
-                        self.render_pages("settings");
+                        self.render_settings();
                         return;
                     }
                     Err(error) => error,
                 };
                 self.update_settings(&[("retour-fond", view::esc(&answer))]);
             }
+            "raccourci-plus" => {
+                let (url, name) = msg.v.split_once('\n').unwrap_or((&msg.v, ""));
+                let Some(url) = nav::as_url(url).filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
+                    return;
+                };
+                let title = if name.trim().is_empty() { nav::host(&url) } else { name.trim() }.to_owned();
+                let shortcuts = &mut self.store.config.shortcuts;
+                shortcuts.retain(|s| s.url != url);
+                shortcuts.push(Link { url, title, ..Link::default() });
+                self.restyle();
+            }
+            "raccourci-moins" => {
+                self.store.config.shortcuts.retain(|s| s.url != msg.v);
+                self.restyle();
+            }
+            "importer" => {
+                let source = import::sources().into_iter().find(|s| s.id == msg.v);
+                self.import(source.ok_or("Profil introuvable.".into()).and_then(|s| import::read(&s)));
+            }
+            "import-fichier" => self.import(import::parse(&msg.v)),
             other => {
                 if let Some(key) = other.strip_prefix("couleur:") {
                     // Pas « editeur » : remplacer le champ fermerait le sélecteur de couleur ouvert.
@@ -1415,6 +1447,16 @@ impl App {
         }
     }
 
+    fn import(&mut self, found: Result<import::Found, String>) {
+        let answer = found.map(|found| import::merge(&mut self.store, found)).map(|(marks, pages)| {
+            self.render_pages("bookmarks");
+            self.render_pages("history");
+            self.save_soon();
+            format!("Importé : {marks} favoris et {pages} pages d’historique. Ce qui était déjà là n’a pas été doublé.")
+        });
+        self.update_settings(&[("retour-import", view::esc(&answer.unwrap_or_else(|error| error)))]);
+    }
+
     fn set_color(&mut self, key: &str, value: &str) -> bool {
         if rgb(value).is_none() {
             return false;
@@ -1446,6 +1488,8 @@ impl App {
             "home_button" => config.home_button = on,
             "native_frame" => config.native_frame = on,
             "clock" => config.clock = on,
+            "search" => config.search = on,
+            "tiles" => config.tiles = on,
             "wallpaper" => config.wallpaper = on,
             "restore" => config.restore = on,
             "ask_download" => config.ask_download = on,
@@ -1480,8 +1524,10 @@ impl App {
         }
         let kept: Vec<&Tab> = self.tabs.iter().filter(|t| !t.info.private && !t.info.url.is_empty()).collect();
         self.store.session.active = kept.iter().position(|t| t.info.id == self.active).unwrap_or(0);
-        self.store.session.tabs =
-            kept.iter().map(|t| Link { url: t.info.url.clone(), title: t.info.title.clone() }).collect();
+        self.store.session.tabs = kept
+            .iter()
+            .map(|t| Link { url: t.info.url.clone(), title: t.info.title.clone(), ..Link::default() })
+            .collect();
         if let Err(error) = self.store.save() {
             eprintln!("Sauvegarde impossible dans {} : {error}", data_dir().display());
         }
@@ -1528,23 +1574,6 @@ wrap_dev_tools_message_observer! {
             }
         }
     }
-}
-
-fn save_wallpaper(data: &str) -> Result<(), String> {
-    let kinds = ["jpeg", "png", "webp", "avif"];
-    let base64 = kinds
-        .iter()
-        .find_map(|kind| data.strip_prefix(&format!("data:image/{kind};base64,")))
-        .ok_or("Format d’image non pris en charge.")?;
-    if base64.len() / 4 * 3 > MAX_WALLPAPER {
-        return Err("Image trop lourde : 15 Mo au maximum.".into());
-    }
-    let binary = base64_decode(Some(&base64.into())).ok_or("Image illisible.")?;
-    let mut bytes = vec![0; binary.size()];
-    binary.data(Some(&mut bytes), 0);
-    std::fs::create_dir_all(data_dir())
-        .and_then(|()| std::fs::write(data_dir().join("fond"), &bytes))
-        .map_err(|error| format!("Enregistrement impossible : {error}"))
 }
 
 fn open_path(path: &Path, reveal: bool) {

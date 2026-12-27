@@ -2,6 +2,23 @@
 /* Modules d'apparence : une classe `mod-…` par module, et `.m-…` pour son aperçu dans les réglages.
    Les couleurs viennent toujours du thème : tout module accepte n'importe quel thème. */
 
+/* Ferrox : barre d'outils teintée d'accent, adresse en pilule, pages sombres et chaudes. */
+.mod-ferrox { --outil: color-mix(in srgb, var(--texte) 6%, color-mix(in srgb, var(--accent) 18%, var(--barre))); }
+.mod-ferrox :is(.barre, .favoris, .bandeau), .mod-ferrox:not(.vertical, .style-souligne) .onglet.actif { background: var(--outil); color: var(--texte); }
+.mod-ferrox .omni { background: light-dark(color-mix(in srgb, var(--outil) 35%, #fff), color-mix(in srgb, var(--outil) 66%, #000)); border-radius: 99px; }
+.mod-ferrox .omni .ico { border-radius: 99px; }
+.mod-ferrox .ico { color: color-mix(in srgb, var(--texte) 85%, var(--outil)); }
+.mod-ferrox .favoris .lettre { background: color-mix(in srgb, var(--accent) 55%, var(--barre)); }
+.mod-ferrox .favoris button { color: var(--texte); }
+.mod-ferrox :is(.choix, .choix span) { border-radius: 99px; }
+.mod-ferrox .choix span { font-weight: 600; }
+.mod-ferrox :is(.carte, .marque) { text-shadow: 0 1px 2px light-dark(transparent, rgb(0 0 0 / .45)); }
+.mod-ferrox :is(.btn.fort, .choix input:checked + span) { text-shadow: none; }
+.mod-ferrox[data-vue=newtab]:not(.fond) body { background: radial-gradient(95% 75% at 50% -5%, var(--outil), transparent) no-repeat, var(--barre); }
+.m-ferrox .b { background: radial-gradient(circle at 20% 0, color-mix(in srgb, var(--c4) 34%, var(--c1)), var(--c1) 75%) !important; }
+.m-ferrox .o { background: color-mix(in srgb, var(--c4) 30%, var(--c1)) !important; }
+.m-ferrox .c { border-radius: 9px !important; }
+
 /* Liquid Glass. Chaque vue a son propre fond : le verre se teinte des halos, pas de la page web dessous. */
 .mod-verre {
   --verre: light-dark(rgb(255 255 255 / .5), rgb(255 255 255 / .11));
@@ -14,13 +31,15 @@
 .mod-verre[data-vue=haut] body, .mod-verre[data-vue=cote] body { background: var(--halos); }
 .mod-verre:is(.page, [data-vue=newtab]:not(.fond)) body { background: var(--halos) fixed; }
 .mod-verre :is(.barre, .favoris, .bandeau) { background: none; }
-.mod-verre :is(.omni, .recherche, .onglet.actif, .choix, .champ, textarea, .btn, .module, .couleurs label, .page nav button.ici, .volets aside button.ici) {
+.mod-verre :is(.omni, .recherche, .onglet.actif, .choix, .champ, textarea, .btn, .module, .couleurs label, .carte, .volets aside button.ici) {
   background: var(--verre); box-shadow: var(--reflet); color: var(--texte); backdrop-filter: blur(22px) saturate(1.7);
 }
+/* Du verre sur du verre blanchit : dans une carte, il s'allège. */
+.mod-verre .carte > * { --verre: light-dark(rgb(255 255 255 / .4), rgb(255 255 255 / .06)); }
+.mod-verre .carte :is(.choix, .champ, textarea, .btn, .module) { backdrop-filter: none; }
 .mod-verre .onglet.actif .charge { border-color: var(--accent); border-right-color: transparent; }
 .mod-verre .btn.fort { background: color-mix(in srgb, var(--accent) 80%, transparent); color: var(--sur-accent); }
 .mod-verre :is(.omni, .recherche):focus-within { box-shadow: var(--reflet), 0 0 0 2px var(--accent); }
-.mod-verre .module[aria-pressed=true] { box-shadow: var(--reflet), 0 0 0 2px var(--accent); }
 .mod-verre .recherche { height: 58px; border-radius: 29px; }
 .mod-verre[data-vue=pop] body { background: linear-gradient(160deg, color-mix(in oklab, var(--accent) 20%, var(--barre)), var(--barre) 60%); }
 .m-verre { background: radial-gradient(circle at 10% 0, #3f7fb5, transparent 60%), radial-gradient(circle at 95% 20%, #6b43b8, transparent 60%), radial-gradient(circle at 50% 120%, #1c8f86, transparent 60%), var(--c0) !important; }

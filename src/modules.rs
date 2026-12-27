@@ -18,8 +18,8 @@ pub struct Module {
 
 #[rustfmt::skip]
 pub const MODULES: [Module; 8] = [
-    Module { id: "ferrox", name: "Ferrox", about: "L’apparence d’origine, sobre et chaude.",
-        theme: "ferrox", tab_style: "plein", side_tabs: false, radius: 8, density: 1, font: "" },
+    Module { id: "ferrox", name: "Ferrox", about: "Terre cuite sur brun chaud, cartes et pastilles.",
+        theme: "ferrox", tab_style: "plein", side_tabs: false, radius: 12, density: 1, font: "Poppins" },
     Module { id: "verre", name: "Liquid Glass", about: "Verre translucide, reflets et halos colorés.",
         theme: "verre", tab_style: "detache", side_tabs: false, radius: 16, density: 2, font: "" },
     Module { id: "linear", name: "Linear", about: "Noir profond, traits fins, onglets sur le côté.",
@@ -62,7 +62,7 @@ mod tests {
         let css = include_str!("../assets/modules.css");
         for module in &MODULES {
             assert!(Theme::builtin().iter().any(|t| t.id == module.theme), "thème de {}", module.id);
-            assert!(module.id == "ferrox" || css.contains(&format!(".mod-{}", module.id)), "style de {}", module.id);
+            assert!(css.contains(&format!(".mod-{}", module.id)), "style de {}", module.id);
         }
         let mut config = Config { css: "a{}".into(), engine: "qwant".into(), ..Config::default() };
         apply(&mut config, "linear");
