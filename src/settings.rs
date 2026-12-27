@@ -284,6 +284,11 @@ fn interface_section(config: &Config) -> String {
     ];
     let bars = [
         setting(
+            "Largeur du panneau latéral",
+            "Notes et sites épinglés, par le bouton de la barre d’outils.",
+            &range("panel_width", config.panel_width as u32, 300, 700, " px"),
+        ),
+        setting(
             "Barre de favoris",
             "Elle apparaît dès que vous ajoutez un favori avec l’étoile.",
             &check("bookmarks_bar", config.bookmarks_bar),
@@ -752,7 +757,7 @@ fn import_card(facts: &Facts) -> String {
             line("div", &esc(&s.name), "", &button)
         })
         .collect();
-    let none = "<p>Ni Chrome, ni Brave, ni Edge n’a été trouvé sur cet ordinateur.</p>";
+    let none = "<p>Ni Chrome, ni Brave, ni Edge, ni Firefox n’a été trouvé sur cet ordinateur.</p>";
     let rows = format!(
         r#"{}{}<p id="retour-import" role="status"></p><div id="apercu-import"></div>"#,
         if found.is_empty() { none } else { &found },

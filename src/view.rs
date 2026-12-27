@@ -93,6 +93,8 @@ pub fn icon(name: &str) -> String {
         "oeil" => "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "batterie" => "M2.500 5h9.500v6H2.500ZM14 7v2",
         "profil" => "M8 2.500a2.750 2.750 0 1 0 0 5.500 2.750 2.750 0 0 0 0-5.500M3 13.500c.4-2.700 2.400-4 5-4s4.600 1.300 5 4",
+        "panneau" => "M2.500 3.500h11v9h-11zM9.500 3.500v9",
+        "note-page" => "M4 2.500h8v11H4zM6 5.500h4M6 8h4M6 10.500h2",
         "poubelle" => "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500M7 7v3.500M9 7v3.500",
         "cible" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "coeur" => {
@@ -209,7 +211,7 @@ pub fn classes(config: &Config, view: &str) -> String {
     out
 }
 
-pub const PAGES: [(&str, &str); 10] = [
+pub const PAGES: [(&str, &str); 11] = [
     ("newtab", "Nouvel onglet"),
     ("settings", "Réglages"),
     ("history", "Historique"),
@@ -217,6 +219,7 @@ pub const PAGES: [(&str, &str); 10] = [
     ("downloads", "Téléchargements"),
     ("passwords", "Mots de passe"),
     ("tableau", "Tableau de bord"),
+    ("notes", "Notes"),
     ("welcome", "Bienvenue"),
     ("focus", "Concentration"),
     ("error", "Page indisponible"),
@@ -444,7 +447,7 @@ pub fn tab_column(tabs: &[&TabInfo], active: u32, groups: &[Group], spaces: &[Sp
 }
 
 /// Boutons proposés pour la barre d'outils : action, icône, libellé.
-pub const TOOLS: [(&str, &str, &str); 18] = [
+pub const TOOLS: [(&str, &str, &str); 19] = [
     ("precedent", "back", "Page précédente"),
     ("suivant", "forward", "Page suivante"),
     ("recharger", "reload", "Recharger"),
@@ -462,6 +465,7 @@ pub const TOOLS: [(&str, &str, &str); 18] = [
     ("dupliquer", "copie", "Dupliquer l’onglet"),
     ("onglets-cote", "module", "Onglets en haut ou sur le côté"),
     ("imprimer", "print", "Imprimer"),
+    ("menu-panneaux", "panneau", "Panneau : notes et sites épinglés"),
     ("menu", "menu", "Menu"),
 ];
 
@@ -708,6 +712,7 @@ pub fn menu(config: &Config, closed: bool) -> Menu {
         ("prive", "mask", "Nouvel onglet privé"),
         ("rouvrir", "history", "Rouvrir l’onglet fermé"),
         ("menu-espaces", "couches", "Espaces de travail…"),
+        ("menu-panneaux", "panneau", "Panneau latéral…"),
         ("menu-profils", "profil", "Profils…"),
         ("", "", ""),
         ("page:history", "history", "Historique"),
@@ -836,7 +841,44 @@ pub fn space_menu(spaces: &[Space], current: u32) -> Menu {
         );
     }
     menu.row("espace-plus", "plus", "Nouvel espace", "", "");
+    menu.row("sessions-plus", "copie", "Enregistrer ces onglets comme session", "", "");
     menu
+}
+
+/// `shown` : page du panneau ouvert ; `here` : adresse de l'onglet affiché.
+pub fn panel_menu(panels: &[Link], shown: Option<&str>, here: &str) -> Menu {
+    let mut menu = Menu::new();
+    let notes = Link { url: NOTES.into(), title: "Notes".into(), ..Link::default() };
+    for panel in std::iter::once(&notes).chain(panels) {
+        let image = match shown == Some(&panel.url) {
+            true => "coche",
+            false if panel.url == NOTES => "note-page",
+            false => "url",
+        };
+        let label = if panel.title.is_empty() { nav::short(&panel.url) } else { &panel.title };
+        menu.row("panneau", image, label, &format!(r#"data-v="{}""#, esc(&panel.url)), "");
+    }
+    menu.sep();
+    if here.starts_with("http") && !panels.iter().any(|p| p.url == here) {
+        menu.row("panneau-plus", "epingle", "Épingler la page affichée ici", "", "");
+    }
+    if let Some(url) = shown {
+        menu.row("panneau-fermer", "x", "Fermer ce panneau et l’arrêter", "", "");
+        if url != NOTES {
+            menu.row("panneau-onglet", "tab", "En faire un onglet", "", "");
+            menu.row("panneau-moins", "poubelle", "Retirer de cette liste", "", "");
+        }
+    }
+    menu
+}
+
+pub const NOTES: &str = "ferrox://notes/";
+
+pub fn notes(text: &str) -> String {
+    format!(
+        r#"<div class="bloc-notes"><h1>Notes</h1><textarea id="notes" class="champ" data-i="notes" aria-label="Notes" placeholder="Écrivez ici. Tout est gardé sur cet ordinateur." maxlength="20000">{}</textarea><div class="actions"><button class="btn" data-a="note-page">Noter la page affichée</button></div></div>"#,
+        esc(text)
+    )
 }
 
 pub fn profile_menu(profiles: &[Profile], current: u32) -> Menu {
@@ -926,8 +968,22 @@ pub fn history(store: &Store) -> String {
         let count = store.session.closed.len();
         closed = format!(r#"<details class="fermes" id="fermes"><summary>Onglets fermés · {count}</summary><div class="liste">{closed}</div></details>"#);
     }
+    let mut kept = String::new();
+    for k in store.session.kept.iter().rev() {
+        _ = write!(
+            kept,
+            r#"<div class="profil"><input class="champ" data-c="sessions-nom" data-id="{0}" value="{1}" maxlength="40" aria-label="Nom de la session"><small>{2} onglets</small><button class="btn" data-a="sessions-ouvrir" data-id="{0}">Ouvrir</button><button class="btn" data-a="sessions-moins" data-id="{0}" data-sur="Oublier ?">Retirer</button></div>"#,
+            k.id,
+            esc(&k.name),
+            k.tabs.len()
+        );
+    }
+    if !kept.is_empty() {
+        let count = store.session.kept.len();
+        kept = format!(r#"<details class="fermes" id="sessions"><summary>Sessions enregistrées · {count}</summary>{kept}</details>"#);
+    }
     format!(
-        r#"{}{closed}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
+        r#"{}{kept}{closed}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
         page_head("history"),
         history_list(store, "", HISTORY_STEP)
     )
@@ -1018,6 +1074,7 @@ mod tests {
             vec![crate::store::Wall { id: "1".into(), name: EVIL.into(), album: EVIL.into(), ..Default::default() }];
         store.config.rules = [(EVIL.into(), shield::Rule { folder: EVIL.into(), ..Default::default() })].into();
         store.config.list_url = EVIL.into();
+        store.session.kept.push(crate::store::Kept { name: EVIL.into(), ..Default::default() });
         store.shield.entry(0).or_default().insert(EVIL.into(), 3);
         store.config.sites = [(EVIL.into(), [(EVIL.into(), true)].into())].into();
         store.config.widgets = crate::widgets::KINDS
@@ -1061,6 +1118,8 @@ mod tests {
                 &[(EVIL.to_owned(), 2)].into(),
             )
             .html,
+            panel_menu(&[Link { url: EVIL.into(), title: EVIL.into(), ..Link::default() }], Some(EVIL), EVIL).html,
+            notes(EVIL),
             profile_menu(&[Profile { id: 1, name: EVIL.into(), open: true }], 0).html,
             permission_band(EVIL, EVIL),
             auth_band(EVIL),

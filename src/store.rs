@@ -257,6 +257,9 @@ pub struct Config {
     pub sites: BTreeMap<String, BTreeMap<String, bool>>,
     /// Règles par site : voir [`crate::shield::Rule`].
     pub rules: BTreeMap<String, Rule>,
+    /// Sites épinglés dans le panneau de droite, et sa largeur.
+    pub panels: Vec<Link>,
+    pub panel_width: i32,
     /// Sites autorisés « cette fois » : Chromium doit l'oublier, même après un arrêt brutal.
     pub once: Vec<String>,
     /// Effacer à la fermeture : ce qui raconte la navigation, et les données des sites.
@@ -388,6 +391,8 @@ impl Default for Config {
             do_not_track: false,
             sites: BTreeMap::new(),
             rules: BTreeMap::new(),
+            panels: Vec::new(),
+            panel_width: 400,
             once: Vec::new(),
             wipe_history: false,
             wipe_data: false,
@@ -403,7 +408,7 @@ impl Default for Config {
 
 const LOOK: u32 = 2;
 /// Boutons d'origine de la barre d'outils.
-pub const TOOLBAR: [&str; 9] = [
+pub const TOOLBAR: [&str; 10] = [
     "precedent",
     "suivant",
     "recharger",
@@ -412,6 +417,7 @@ pub const TOOLBAR: [&str; 9] = [
     "ambiance",
     "page:passwords",
     "page:history",
+    "menu-panneaux",
     "menu",
 ];
 
@@ -636,7 +642,7 @@ pub struct Link {
     pub folder: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
     pub url: String,
@@ -676,6 +682,19 @@ pub struct Session {
     pub space: u32,
     /// Onglets fermés, du plus ancien au plus récent. Un onglet privé n'y entre jamais.
     pub closed: Vec<Closed>,
+    /// Sessions enregistrées par l'utilisateur.
+    pub kept: Vec<Kept>,
+}
+
+/// Onglets d'un espace, mis de côté sous un nom.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub id: u32,
+    pub name: String,
+    pub when: u64,
+    pub tabs: Vec<SavedTab>,
+    pub groups: Vec<Group>,
 }
 
 /// Onglet fermé, avec de quoi le remettre à sa place.

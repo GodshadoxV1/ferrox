@@ -13,7 +13,7 @@ use crate::{
     downloads::Download,
     engine, ext,
     focus::Phase,
-    handlers::{FULLSCREEN, MENU, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
+    handlers::{FULLSCREEN, MENU, Dock, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
     homes,
     import::{self, Found, Preview},
     keys::NUMBERS,
@@ -24,7 +24,7 @@ use crate::{
     scheme::{CONFIG, Factory, Msg, SCHEME, text},
     settings::{self, Facts},
     shield,
-    store::{base_dir, Closed, Engine, Group, Link, Space, Store, Theme, data_dir, now, rgb},
+    store::{base_dir, Closed, Engine, Group, Kept, Link, SavedTab, Space, Store, Theme, data_dir, now, rgb},
     vault::Vault,
     view::{self, Bar, TabInfo},
     widgets::{Live, Widget},
@@ -55,6 +55,7 @@ pub const FIRST_TAB: u32 = 10;
 pub const SIDE_W: i32 = 236;
 /// Hauteur courante de la barre du haut, lue par la mise en page de CEF.
 pub static TOP_H: AtomicI32 = AtomicI32::new(120);
+pub static PANEL_W: AtomicI32 = AtomicI32::new(400);
 
 const NEWTAB: &str = "ferrox://newtab/";
 
@@ -304,6 +305,10 @@ struct Tab {
     view: Option<BrowserView>,
     browser: Option<Browser>,
     used: Instant,
+    /// Dans le panneau de droite, pas parmi les onglets.
+    docked: bool,
+    /// Adresse épinglée qui a ouvert ce panneau : la page, elle, peut naviguer.
+    origin: String,
     /// Dernière fois à l'écran, gardée d'une fois sur l'autre.
     seen: u64,
     capture: bool,
@@ -324,6 +329,8 @@ impl Tab {
             view: None,
             browser: None,
             used: Instant::now(),
+            docked: false,
+            origin: String::new(),
             seen: now(),
             capture: false,
             error: None,
@@ -364,6 +371,7 @@ enum Shown {
     Tab(u32),
     Group(u32),
     Profiles,
+    Panels,
     /// Site affiché : protections et règles.
     Site,
     /// Comptes à choisir pour remplir un formulaire.
@@ -395,6 +403,12 @@ struct Omni {
 pub(crate) struct App {
     store: Store,
     tabs: Vec<Tab>,
+    /// Pages ouvertes dans le panneau de droite. À part des onglets : rien de ce qui les trie, les endort ou les
+    /// enregistre ne doit y toucher.
+    docked: Vec<Tab>,
+    dock: Option<Panel>,
+    /// Page montrée dans le panneau ; 0 : panneau replié.
+    panel: u32,
     active: u32,
     window: Option<Window>,
     middle: Option<Panel>,
@@ -493,6 +507,9 @@ impl App {
         Self {
             store,
             tabs: Vec::new(),
+            docked: Vec::new(),
+            dock: None,
+            panel: 0,
             active: 0,
             window: None,
             middle: None,
@@ -562,7 +579,7 @@ impl App {
     }
 
     fn tab(&mut self, id: u32) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|t| t.info.id == id)
+        self.tabs.iter_mut().chain(&mut self.docked).find(|t| t.info.id == id)
     }
 
     fn current(&mut self) -> Option<&mut Tab> {
@@ -869,6 +886,11 @@ impl App {
         if let Some(columns) = layout(&middle, 1) {
             columns.set_flex_for_view(Some(&mut View::from(&content)), 1);
         }
+        self.dock = panel_create(Some(&mut Dock::new()));
+        if let Some(dock) = &self.dock {
+            dock.set_to_fill_layout();
+            middle.add_child_view(Some(&mut View::from(dock)));
+        }
         self.pop.view = interface(POP, "pop");
         if let Some(pop) = &self.pop.view {
             self.overlay = window.add_overlay_view(Some(&mut View::from(pop)), DockingMode::CUSTOM, 0);
@@ -885,6 +907,7 @@ impl App {
     fn restore(&mut self) {
         let mut session = std::mem::take(&mut self.store.session);
         self.store.session.closed = std::mem::take(&mut session.closed);
+        self.store.session.kept = std::mem::take(&mut session.kept);
         if self.store.config.restore {
             for saved in &session.tabs {
                 let mut tab = Tab::new(NEXT_ID.fetch_add(1, Relaxed), &saved.url);
@@ -932,7 +955,7 @@ impl App {
                 view.set_background_color(argb(color));
             }
         }
-        for panel in [&self.middle, &self.content].into_iter().flatten() {
+        for panel in [&self.middle, &self.content, &self.dock].into_iter().flatten() {
             panel.set_background_color(argb(&theme.bar));
         }
         if let Some(window) = &self.window {
@@ -974,6 +997,12 @@ impl App {
         }
         if let Some(view) = &self.side.view {
             view.set_visible((side && !self.fullscreen).into());
+        }
+        if let Some(dock) = &self.dock {
+            dock.set_visible((self.panel != 0 && !self.fullscreen).into());
+            if PANEL_W.swap(self.store.config.panel_width, Relaxed) != self.store.config.panel_width {
+                dock.invalidate_layout();
+            }
         }
         if let Some(window) = &self.window {
             window.layout();
@@ -1021,7 +1050,8 @@ impl App {
 
     /// Crée le navigateur d'un onglet qui n'en a pas (nouveau, restauré ou en veille).
     fn wake(&mut self, id: u32) {
-        let Some(content) = self.content.clone() else { return };
+        let docked = self.docked.iter().any(|t| t.info.id == id);
+        let Some(content) = (if docked { self.dock.clone() } else { self.content.clone() }) else { return };
         let Some(tab) = self.tab(id).filter(|t| t.view.is_none()) else { return };
         let (url, private) = (tab.info.url.clone(), tab.info.private);
         if private && self.private.is_none() {
@@ -1096,6 +1126,32 @@ impl App {
         run(self.top.browser.as_ref(), &format!("F.url({},{force})", json(&url)));
     }
 
+    /// Montre une page dans le panneau, ou le replie si elle y est déjà. Repliée, elle continue : musique,
+    /// messages. Seul « Fermer » la décharge.
+    fn show_panel(&mut self, url: &str) {
+        let known = self.docked.iter().find(|t| t.origin == url).map(|t| t.info.id);
+        let id = known.unwrap_or_else(|| {
+            let id = NEXT_ID.fetch_add(1, Relaxed);
+            let mut tab = Tab::new(id, url);
+            (tab.docked, tab.origin) = (true, url.into());
+            self.docked.push(tab);
+            id
+        });
+        self.panel = if self.panel == id { 0 } else { id };
+        self.wake(id);
+        for tab in &self.docked {
+            if let Some(view) = &tab.view {
+                view.set_visible((tab.info.id == self.panel).into());
+            }
+        }
+        self.lay_out();
+        let shown = self.panel != 0;
+        match self.tab(id).and_then(|t| t.view.clone()).filter(|_| shown) {
+            Some(view) => view.request_focus(),
+            None => self.focus_page_view(),
+        }
+    }
+
     /// Fermeture demandée : la page peut encore la refuser (formulaire non envoyé).
     fn close(&mut self, id: u32) {
         match self.tab(id).map(|t| t.browser.as_ref().and_then(ImplBrowser::host)) {
@@ -1106,14 +1162,22 @@ impl App {
     }
 
     fn remove(&mut self, id: u32) {
-        let Some(index) = self.tabs.iter().position(|t| t.info.id == id) else { return };
-        let tab = self.tabs.remove(index);
+        let place = |tabs: &[Tab]| tabs.iter().position(|t| t.info.id == id);
+        let (index, tab) = match (place(&self.tabs), place(&self.docked)) {
+            (Some(index), _) => (index, self.tabs.remove(index)),
+            (_, Some(index)) => (index, self.docked.remove(index)),
+            _ => return,
+        };
+        let docked = tab.docked;
         self.detach(&tab);
         self.bands.retain(|b| b.tab() != id);
         self.tally();
         self.blocked.remove(&id);
         self.end_once(id, "");
-        if !tab.info.private && !tab.info.url.is_empty() && tab.info.url != NEWTAB && !self.leaving {
+        if self.panel == id {
+            self.panel = 0;
+        }
+        if !docked && !tab.info.private && !tab.info.url.is_empty() && tab.info.url != NEWTAB && !self.leaving {
             let closed = &mut self.store.session.closed;
             closed.push(Closed {
                 url: tab.info.url.clone(),
@@ -1131,7 +1195,16 @@ impl App {
         if !self.tabs.iter().any(|t| t.info.private) {
             self.private = None;
         }
-        if self.tabs.is_empty() {
+        if self.tabs.is_empty() && !self.docked.is_empty() {
+            // Plus d'onglet : les panneaux partent d'abord, la fenêtre se ferme avec le dernier.
+            self.save();
+            self.leaving = true;
+            for host in self.docked.iter().filter_map(|t| t.browser.as_ref().and_then(ImplBrowser::host)) {
+                host.close_browser(1);
+            }
+            self.docked.retain(|t| t.browser.is_some());
+        }
+        if self.tabs.is_empty() && self.docked.is_empty() {
             self.save();
             QUITTING.store(true, Relaxed);
             // La fenêtre ne détruit pas d'elle-même le navigateur de l'incrustation.
@@ -1142,7 +1215,7 @@ impl App {
             if let Some(window) = &self.window {
                 window.close();
             }
-        } else if self.active == id && !self.leaving {
+        } else if !docked && self.active == id && !self.leaving {
             // Le voisin de droite, sinon celui de gauche, en restant si possible dans le même espace.
             let near = |t: &&Tab| t.info.space == tab_space;
             let next = self.tabs[index..].iter().find(near).or(self.tabs[..index].iter().rev().find(near));
@@ -1174,7 +1247,8 @@ impl App {
     }
 
     fn detach(&self, tab: &Tab) {
-        if let (Some(content), Some(view)) = (&self.content, &tab.view) {
+        let content = if tab.docked { &self.dock } else { &self.content };
+        if let (Some(content), Some(view)) = (content, &tab.view) {
             content.remove_child_view(Some(&mut View::from(view)));
         }
     }
@@ -1186,7 +1260,7 @@ impl App {
         self.save();
         _ = self.store.flush(); // le système peut tuer Ferrox avant la fin de la fermeture
         self.leaving = true;
-        let ids: Vec<u32> = self.tabs.iter().map(|t| t.info.id).collect();
+        let ids: Vec<u32> = self.tabs.iter().chain(&self.docked).map(|t| t.info.id).collect();
         for id in ids {
             self.close(id);
         }
@@ -1326,7 +1400,7 @@ impl App {
     // ------------------------------------------------------------ rendu
 
     fn band(&self) -> Option<&Band> {
-        self.bands.iter().find(|b| b.tab() == self.active || b.tab() == 0)
+        self.bands.iter().find(|b| b.tab() == self.active || b.tab() == 0 || b.tab() == self.panel)
     }
 
     fn refresh(&mut self) {
@@ -1413,6 +1487,7 @@ impl App {
             Some("focus") => self.focus_page(tab),
             Some("history") => view::history(&self.store),
             Some("bookmarks") => view::bookmarks(&self.store),
+            Some("notes") => view::notes(&self.store.focus.notes),
             Some("downloads") => self.downloads_page(),
             Some("tableau") => self.dashboard(),
             _ => return,
@@ -1445,7 +1520,7 @@ impl App {
 
     /// Appelé quand la page est prête et quand le moteur l'a adoptée : l'ordre des deux varie.
     fn render_tab(&self, id: u32) {
-        if let Some(tab) = self.tabs.iter().find(|t| t.info.id == id) {
+        if let Some(tab) = self.tabs.iter().chain(&self.docked).find(|t| t.info.id == id) {
             self.render(tab, true);
             if matches!(tab.page(), Some("settings" | "welcome")) {
                 background(import::sources, |app, sources| {
@@ -1459,7 +1534,7 @@ impl App {
     }
 
     fn render_pages(&self, name: &str) {
-        for tab in self.tabs.iter().filter(|t| t.page() == Some(name)) {
+        for tab in self.tabs.iter().chain(&self.docked).filter(|t| t.page() == Some(name)) {
             self.render(tab, false);
         }
     }
@@ -1482,7 +1557,7 @@ impl App {
         for (ui, name) in [(&self.top, "haut"), (&self.side, "cote"), (&self.pop, "pop")] {
             run(ui.browser.as_ref(), &script(name));
         }
-        for tab in &self.tabs {
+        for tab in self.tabs.iter().chain(&self.docked) {
             if let Some(name) = tab.page().filter(|p| is_page(p)) {
                 run_in_tab(tab, &script(name));
             }
@@ -1787,7 +1862,8 @@ impl App {
                     Some(Band::Permission(_, _, origin, ..) | Band::Media(_, origin, ..)) => origin.clone(),
                     _ => return,
                 };
-                self.once.push((active, origin.clone()));
+                let tab = self.band().map_or(active, Band::tab);
+                self.once.push((tab, origin.clone()));
                 self.store.config.once.push(origin);
                 self.answer_band(true);
             }
@@ -1815,7 +1891,7 @@ impl App {
             RELAUNCH.store(false, Relaxed);
         }
         let same = |b: &Option<Browser>| b.as_ref().is_some_and(|b| b.identifier() == browser);
-        let sender = self.tabs.iter().find(|t| same(&t.browser)).map(|t| t.info.id);
+        let sender = self.tabs.iter().chain(&self.docked).find(|t| same(&t.browser)).map(|t| t.info.id);
         let from = sender.unwrap_or(self.active);
         if self.tab_message(browser, &msg) || self.file_message(from, &msg) || self.home_message(from, &msg) {
             return;
@@ -1938,6 +2014,72 @@ impl App {
                 let make = move || profiles::create(base_dir(), if from.is_some() { "Copie" } else { "Nouveau profil" }, from);
                 background(make, |app, made| app.profile_done(made.and_then(profiles::open)));
             }
+            "panneau" => {
+                self.close_popup();
+                self.show_panel(&msg.v);
+            }
+            "panneau-plus" => {
+                self.close_popup();
+                let Some(info) = self.current().map(|t| t.info.clone()).filter(|i| i.url.starts_with("http")) else { return };
+                let panels = &mut self.store.config.panels;
+                if panels.len() < 12 && !panels.iter().any(|p| p.url == info.url) {
+                    panels.push(Link { url: info.url.clone(), title: info.label().into(), ..Link::default() });
+                }
+                self.save_soon();
+                self.show_panel(&info.url);
+            }
+            "panneau-fermer" | "panneau-moins" | "panneau-onglet" => {
+                self.close_popup();
+                let id = self.panel;
+                let Some((url, origin)) = self.tab(id).map(|t| (t.info.url.clone(), t.origin.clone())) else { return };
+                if msg.a == "panneau-moins" {
+                    self.store.config.panels.retain(|p| p.url != origin);
+                    self.save_soon();
+                }
+                self.close(id);
+                if msg.a == "panneau-onglet" {
+                    self.open(&url, false, false, Some(self.active));
+                }
+            }
+            "note-page" => {
+                let Some(info) = self.current().map(|t| t.info.clone()).filter(|i| i.url.starts_with("http")) else { return };
+                let notes = &mut self.store.focus.notes;
+                let gap = if notes.is_empty() || notes.ends_with('\n') { "" } else { "\n" };
+                let line = format!("{gap}{}\n{}\n", info.label(), info.url);
+                if notes.chars().count() + line.chars().count() > 20_000 {
+                    return self.say("alert", "Le bloc-notes est plein : 20 000 caractères.", None);
+                }
+                *notes += &line;
+                self.share_notes(false);
+                self.save_soon();
+            }
+            "sessions-plus" => {
+                self.close_popup();
+                let tabs: Vec<SavedTab> = self.saved_tabs().into_iter().filter(|t| t.space == self.space && t.url.starts_with("http")).collect();
+                if tabs.is_empty() {
+                    return self.say("couches", "Aucune page à enregistrer dans cet espace.", None);
+                }
+                let groups = self.groups.iter().filter(|g| tabs.iter().any(|t| t.group == g.id)).cloned().collect();
+                let name = view::space_names(&self.spaces).find(|s| s.0 == self.space).map_or("Session", |s| s.1).to_owned();
+                self.say("couches", &format!("{} onglets enregistrés dans l’historique.", tabs.len()), None);
+                let kept = &mut self.store.session.kept;
+                let id = kept.iter().map(|k| k.id + 1).max().unwrap_or(1);
+                kept.push(Kept { id, name, when: now(), tabs, groups });
+                self.save_soon();
+                self.render_pages("history");
+            }
+            "sessions-nom" => {
+                if let Some(kept) = self.store.session.kept.iter_mut().find(|k| k.id == msg.id) {
+                    kept.name = msg.v.trim().chars().take(40).collect();
+                    self.save_soon();
+                }
+            }
+            "sessions-moins" => {
+                self.store.session.kept.retain(|k| k.id != msg.id);
+                self.save_soon();
+                self.render_pages("history");
+            }
+            "sessions-ouvrir" => self.open_kept(msg.id),
             "liste-lire" => self.fetch_list(true),
             "liste-moins" => {
                 _ = std::fs::remove_file(data_dir().join(shield::LIST));
@@ -2387,6 +2529,33 @@ impl App {
         self.render_settings();
     }
 
+    /// Rouvre une session enregistrée dans un espace neuf, onglets en veille : rien d'ouvert n'est touché.
+    fn open_kept(&mut self, id: u32) {
+        let Some(kept) = self.store.session.kept.iter().find(|k| k.id == id).cloned() else { return };
+        let space = self.spaces.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        self.spaces.push(Space { id: space, name: kept.name });
+        let shift = self.groups.iter().map(|g| g.id).max().unwrap_or(0);
+        self.groups.extend(kept.groups.into_iter().map(|g| Group { id: g.id + shift, ..g }));
+        for saved in kept.tabs {
+            let mut tab = Tab::new(NEXT_ID.fetch_add(1, Relaxed), &saved.url);
+            tab.info.title = saved.title;
+            let group = if saved.group == 0 { 0 } else { saved.group + shift };
+            (tab.info.pinned, tab.info.group, tab.info.space) = (saved.pinned, group, space);
+            self.tabs.push(tab);
+        }
+        self.arrange();
+        self.go_to_space(space);
+    }
+
+    /// Recopie les notes partout où elles sont affichées, sauf, pendant la frappe, là où l'on écrit.
+    fn share_notes(&self, typing: bool) {
+        let notes = json(&self.store.focus.notes);
+        let script = format!(r##"for (const n of document.querySelectorAll("#notes")) if (!{typing} || !document.hasFocus() || n !== document.activeElement) n.value = {notes}"##);
+        for tab in self.tabs.iter().chain(&self.docked).filter(|t| matches!(t.page(), Some("newtab" | "notes"))) {
+            run_in_tab(tab, &script);
+        }
+    }
+
     fn profile_done(&mut self, done: Result<(), String>) {
         self.profile_said = done.err().unwrap_or_default();
         self.render_settings();
@@ -2396,7 +2565,7 @@ impl App {
     fn tally(&mut self) {
         let pending = std::mem::take(&mut *shield::PENDING.lock().expect("blocages"));
         for (id, counts) in pending {
-            if self.tabs.iter().any(|t| t.info.id == id && !t.info.private) {
+            if self.tab(id).is_some_and(|t| !t.info.private) {
                 self.store.stopped(self.today(), &counts);
             }
             let page = self.blocked.entry(id).or_default();
@@ -2533,6 +2702,7 @@ impl App {
         let on = value == "true";
         let number = |max: u32| value.parse().unwrap_or(0).min(max);
         match key {
+            "panel_width" => config.panel_width = value.parse().unwrap_or(400).clamp(300, 700),
             "side_tabs" => config.side_tabs = on,
             "bookmarks_bar" => config.bookmarks_bar = on,
             "native_frame" => config.native_frame = on,

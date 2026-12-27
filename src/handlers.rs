@@ -2,7 +2,7 @@
 //! ([`Ev`]) que la boucle de `app` traite un par un, sans réentrance possible.
 
 use crate::{
-    app::{Ev, FIRST_TAB, Offer, SIDE, SIDE_W, TOP, TOP_H, closed_now, emit, later, pump},
+    app::{Ev, FIRST_TAB, Offer, SIDE, PANEL_W, SIDE_W, TOP, TOP_H, closed_now, emit, later, pump},
     keys,
     prism::Order,
     scheme::{CONFIG, text},
@@ -794,6 +794,19 @@ wrap_browser_view_delegate! {
             RuntimeStyle::ALLOY
         }
     }
+}
+
+// Panneau de droite : sa largeur est un réglage.
+wrap_panel_delegate! {
+    pub struct Dock {}
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: PANEL_W.load(Relaxed), height: 1 }
+        }
+    }
+
+    impl PanelDelegate {}
 }
 
 wrap_window_delegate! {

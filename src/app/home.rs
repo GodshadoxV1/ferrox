@@ -106,6 +106,7 @@ impl App {
             }
             "notes" => {
                 self.store.focus.notes = v.chars().take(20_000).collect();
+                self.share_notes(true);
                 self.save_soon();
             }
             "tache" | "tache-plus" => {
@@ -463,7 +464,7 @@ impl App {
 
     pub(super) fn measure(&mut self) {
         let tabs: Vec<(i32, u32)> =
-            self.tabs.iter().filter_map(|t| t.browser.as_ref().map(|b| (b.identifier(), t.info.id))).collect();
+            self.tabs.iter().chain(&self.docked).filter_map(|t| t.browser.as_ref().map(|b| (b.identifier(), t.info.id))).collect();
         if self.manager.is_none() {
             self.manager = task_manager_get();
         }

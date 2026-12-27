@@ -112,7 +112,18 @@ pub fn sources() -> Vec<Source> {
         )
     };
     let Some(base) = base else { return Vec::new() };
-    ["Chrome", "Brave", "Edge"].iter().zip(folders).flat_map(|(name, dir)| profiles(name, &base.join(dir))).collect()
+    let mut all: Vec<Source> =
+        ["Chrome", "Brave", "Edge"].iter().zip(folders).flat_map(|(name, dir)| profiles(name, &base.join(dir))).collect();
+    let roots = if cfg!(target_os = "macos") {
+        vec![base.join("Firefox/Profiles")]
+    } else if cfg!(target_os = "windows") {
+        env("APPDATA").map(|dir| dir.join("Mozilla/Firefox/Profiles")).into_iter().collect()
+    } else {
+        let home = env("HOME").unwrap_or_default();
+        [".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox"].map(|d| home.join(d)).into()
+    };
+    all.extend(roots.iter().flat_map(|root| firefox(root)));
+    all
 }
 
 fn json(path: &Path) -> Value {
@@ -140,6 +151,28 @@ fn profiles(browser: &str, root: &Path) -> Vec<Source> {
         .collect()
 }
 
+/// Dossiers de profil de Firefox : « k3x9.default-release ». Un dossier sans base de favoris n'a jamais servi.
+fn firefox(root: &Path) -> Vec<Source> {
+    let mut list: Vec<Source> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join(PLACES).exists())
+        .map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let name = id.split_once('.').map_or(id.as_str(), |p| p.1);
+            Source { id: format!("Firefox/{id}"), name: format!("Firefox — {name}"), dir: e.path() }
+        })
+        .collect();
+    list.sort_by(|a, b| a.id.cmp(&b.id));
+    if let [one] = list.as_mut_slice() {
+        one.name = "Firefox".into();
+    }
+    list
+}
+
+const PLACES: &str = "places.sqlite";
+
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().into()
 }
@@ -148,7 +181,88 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// Favoris et historique de Firefox, dans la même base.
+fn read_places(dir: &Path) -> Result<Found, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("Base de Firefox illisible : {e}");
+    let copy = data_dir().join("import-places.sqlite");
+    let wal = |path: &Path| path.with_extension("sqlite-wal");
+    let result = (|| {
+        fs::create_dir_all(data_dir()).and_then(|()| fs::copy(dir.join(PLACES), &copy)).map_err(|e| fail(&e))?;
+        // Firefox ouvert garde ses dernières écritures dans ce second fichier.
+        if wal(&dir.join(PLACES)).exists() {
+            fs::copy(wal(&dir.join(PLACES)), wal(&copy)).map_err(|e| fail(&e))?;
+        }
+        places(&copy).map_err(|e| fail(&e))
+    })();
+    for file in [copy.clone(), wal(&copy), copy.with_extension("sqlite-shm")] {
+        _ = fs::remove_file(file);
+    }
+    let mut found = result?;
+    found.notes.push("Mots de passe : dans Firefox, « Mots de passe », puis « Exporter ». Importez ensuite ce fichier CSV. Les extensions de Firefox ne fonctionnent pas sur Chromium.".into());
+    Ok(found)
+}
+
+fn places(path: &Path) -> rusqlite::Result<Found> {
+    let base = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut found = Found::default();
+    let mut query = base.prepare(
+        "SELECT url, title, visit_count, last_visit_date FROM moz_places WHERE hidden = 0 AND last_visit_date > 0",
+    )?;
+    let rows = query.query_map([], |row| {
+        let title = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+        let (count, last): (i64, i64) = (row.get(2)?, row.get(3)?);
+        let visit = Visit { title, count: count.clamp(1, 1_000_000) as u32, last: (last / 1_000_000).max(0) as u64 };
+        Ok((row.get::<_, String>(0)?, visit))
+    })?;
+    found.history = rows.filter(|row| row.as_ref().map_or(true, |(url, _)| is_web(url))).collect::<Result<_, _>>()?;
+
+    // Dossiers (type 2) puis favoris (type 1). Les étiquettes y sont aussi rangées : leur racine est laissée de côté.
+    let mut query = base.prepare("SELECT id, parent, title, guid FROM moz_bookmarks WHERE type = 2")?;
+    let rows = query.query_map([], |row| {
+        let title = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+        Ok((row.get::<_, i64>(0)?, (row.get::<_, i64>(1)?, title, row.get::<_, Option<String>>(3)?.unwrap_or_default())))
+    })?;
+    let folders: HashMap<i64, (i64, String, String)> = rows.collect::<Result<_, _>>()?;
+    let folder = |mut id: i64| -> Option<String> {
+        let mut names = Vec::new();
+        for _ in 0..64 {
+            let (parent, title, guid) = folders.get(&id)?;
+            match guid.as_str() {
+                "tags________" => return None,
+                "toolbar_____" | "root________" => break,
+                "menu________" | "unfiled_____" => {
+                    names.push("Autres favoris");
+                    break;
+                }
+                "mobile______" => {
+                    names.push("Favoris du téléphone");
+                    break;
+                }
+                _ => names.push(title),
+            }
+            id = *parent;
+        }
+        Some(names.iter().rev().fold(String::new(), |path, name| inside(&path, name)))
+    };
+    let mut query = base.prepare(
+        "SELECT p.url, b.title, b.parent FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk WHERE b.type = 1 ORDER BY b.parent, b.position",
+    )?;
+    let rows = query.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?.unwrap_or_default(), row.get::<_, i64>(2)?))
+    })?;
+    for row in rows {
+        let (url, title, parent) = row?;
+        if let Some(folder) = folder(parent).filter(|_| is_web(&url)) {
+            found.bookmarks.push(Link { url, title, folder });
+        }
+    }
+    Ok(found)
+}
+
 pub fn read(source: &Source) -> Result<Found, String> {
+    if source.dir.join(PLACES).exists() {
+        return read_places(&source.dir);
+    }
     let mut found = Found::default();
     // Chrome range à part les favoris liés au compte Google.
     for file in ["Bookmarks", "AccountBookmarks"] {
@@ -455,6 +569,31 @@ mod tests {
         assert_eq!(merge(&mut store, read(&list[0]).unwrap()), (0, 0));
         assert_eq!((store.bookmarks[1].folder.as_str(), store.history["https://a.fr/"].count), ("Dev", 4));
         assert_eq!(store.history["https://a.fr/"].last, 13_350_000_000 - 11_644_473_600);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn firefox_profile_is_read_without_tags() {
+        let root = std::env::temp_dir().join(format!("ferrox-firefox-{}", std::process::id()));
+        fs::create_dir_all(root.join("k3x.default-release")).unwrap();
+        fs::create_dir_all(root.join("vide.default")).unwrap();
+        let base = Connection::open(root.join("k3x.default-release/places.sqlite")).unwrap();
+        base.execute_batch("PRAGMA journal_mode=WAL;
+            CREATE TABLE moz_places(id INT, url TEXT, title TEXT, visit_count INT, last_visit_date INT, hidden INT);
+            CREATE TABLE moz_bookmarks(id INT, type INT, fk INT, parent INT, position INT, title TEXT, guid TEXT);
+            INSERT INTO moz_places VALUES(1,'https://a.fr/','A',3,1700000000000000,0),(2,'https://b.fr/','B',0,NULL,0),(3,'place:x','x',1,1,0);
+            INSERT INTO moz_bookmarks VALUES(1,2,NULL,0,0,'','root________'),(2,2,NULL,1,0,'menu','menu________'),(3,2,NULL,1,1,'toolbar','toolbar_____'),
+              (4,2,NULL,1,2,'tags','tags________'),(5,2,NULL,3,0,'Dev','abc'),(6,2,NULL,4,0,'etiquette','def'),
+              (10,1,1,3,0,'A barre','x1'),(11,1,2,5,0,'B dev','x2'),(12,1,1,6,0,NULL,'x3'),(13,1,3,2,0,'place','x4'),(14,1,2,2,1,'B menu','x5');").unwrap();
+        // Base laissée ouverte, comme quand Firefox tourne : tout est encore dans le journal.
+        let list = firefox(&root);
+        assert_eq!(list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Firefox"]);
+        let found = read(&list[0]).unwrap();
+        let marks: Vec<(&str, &str)> = found.bookmarks.iter().map(|b| (b.title.as_str(), b.folder.as_str())).collect();
+        assert_eq!(marks, [("B menu", "Autres favoris"), ("A barre", ""), ("B dev", "Dev")]);
+        assert_eq!(found.history.len(), 1);
+        assert_eq!((found.history["https://a.fr/"].count, found.history["https://a.fr/"].last), (3, 1_700_000_000));
+        drop(base);
         fs::remove_dir_all(root).unwrap();
     }
 

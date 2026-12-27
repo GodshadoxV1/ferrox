@@ -53,7 +53,7 @@ const call = async (url, method, params) => {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   try {
     return await new Promise((r, j) => {
-      setTimeout(() => j(new Error(`${url} ne répond pas`)), 6000);
+      setTimeout(() => j(new Error(`${url} ne répond pas`)), 12000);
       ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result); };
       ws.send(JSON.stringify({ id: 1, method, params }));
     });
@@ -515,6 +515,54 @@ await check("profils : fenêtre et données à part, suppression seulement une f
   await act("profil-moins", { id: +id });
   await until("supprimé", () => !existsSync(own));
   assert.ok(existsSync(join(data, "favoris.json")));
+});
+await check("panneau latéral : notes partagées, site épinglé, repli sans arrêt", async () => {
+  const NOTES = "ferrox://notes", gone = (url) => async () => !(await targets()).some((t) => t.url.startsWith(url));
+  await act("nouveau");
+  await until("onglet", () => js("ferrox://newtab", "true"));
+  await visit(base + "/form?panneau");
+  await until("page", async () => (await targets()).some((t) => t.url.endsWith("?panneau")) && top(`(() => { const t = document.querySelector(".actif .titre").textContent; if (t !== "Accueil test") throw new Error(t); return true; })()`));
+  const count = (await tabs()).length, width = () => js(base + "/form?panneau", "innerWidth");
+  const full = await width();
+  await act("panneau", { v: NOTES + "/" });
+  await until("notes", () => js(NOTES, `!!document.querySelector("#notes")`));
+  await type(NOTES, "#notes", "Une idée");
+  await act("note-page");
+  await until("page notée", () => js(NOTES, `/^Une idée\\nAccueil test\\nhttp:.*panneau/.test(document.querySelector("#notes").value)`));
+  await until("place prise", async () => (await width()) === full - 400);
+  await act("panneau", { v: NOTES + "/" });
+  await until("replié", async () => (await width()) === full);
+  await visit(base + "/form?epingle");
+  await until("page", async () => (await targets()).some((t) => t.url.endsWith("?epingle")) && top(`(() => { const t = document.querySelector(".actif .titre").textContent; if (t !== "Accueil test") throw new Error(t); return true; })()`));
+  await sleep(300); // même titre que la page précédente
+  await act("panneau-plus");
+  await until("site dans le panneau", async () => (await targets()).filter((t) => t.url.endsWith("?epingle")).length === 2);
+  assert.equal((await tabs()).length, count, "le panneau ne compte pas comme un onglet");
+  await act("panneau-moins");
+  await until("panneau fermé", async () => (await targets()).filter((t) => t.url.endsWith("?epingle")).length === 1);
+  await act("panneau", { v: NOTES + "/" });
+  await act("panneau-fermer");
+  await until("notes fermées", gone(NOTES));
+  await act("fermer-actif");
+});
+await check("session enregistrée, puis rouverte dans un espace neuf", async () => {
+  const HIST = "ferrox://history";
+  await act("nouveau");
+  await until("onglet", () => js("ferrox://newtab", "true"));
+  await visit(base + "/form?session");
+  await until("page", async () => (await targets()).some((t) => t.url.endsWith("?session")) && top(`(() => { const t = document.querySelector(".actif .titre").textContent; if (t !== "Accueil test") throw new Error(t); return true; })()`));
+  await act("sessions-plus");
+  await click(TOP, '[data-a="page:history"]');
+  await until("session", () => js(HIST, `!!document.querySelector('[data-a="sessions-ouvrir"]')`));
+  await click(HIST, '[data-a="sessions-ouvrir"]');
+  const read = () => JSON.parse(readFileSync(join(data, "session.json")));
+  const session = await until("espace neuf enregistré", () => [read()].find((x) => x.space && x.tabs.some((t) => t.space === x.space)));
+  const inside = session.tabs.filter((t) => t.space === session.space).map((t) => t.url);
+  assert.deepEqual(inside.sort(), session.kept[0].tabs.map((t) => t.url).sort());
+  assert.ok(inside.includes(base + "/form?session"));
+  for (const _ of inside) { await act("fermer-actif"); await sleep(300); }
+  await act("espace-moins", { id: session.space });
+  await until("retour", async () => (await tabs()).includes("Historique"));
 });
 await check("un site ne peut ni lire ni piloter l’interface", async () => {
   await act("nouveau");
