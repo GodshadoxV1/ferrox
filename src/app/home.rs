@@ -3,6 +3,7 @@
 use super::{App, Band, Ev, NEWTAB, Tab, emit, json, later, run_in_tab};
 use crate::{
     ambiance,
+    homes,
     focus::Phase,
     meteo::{self, Weather},
     net,
@@ -25,6 +26,19 @@ impl App {
     pub(super) fn home_message(&mut self, from: u32, msg: &Msg) -> bool {
         let v = msg.v.as_str();
         match msg.a.as_str() {
+            "page-choix" => self.show_home(msg.id),
+            "page-plus" => {
+                self.undo.clear();
+                if homes::create(&mut self.store.config, v) {
+                    self.home_changed(true);
+                    self.ask_weather();
+                }
+            }
+            "page-moins" => {
+                self.undo.clear();
+                homes::remove(&mut self.store.config, msg.id);
+                self.home_changed(true);
+            }
             "widget-place" => {
                 let at: Vec<i32> = v.split(' ').filter_map(|n| n.parse().ok()).collect();
                 if let [x, y, w, h] = at[..] {
@@ -38,6 +52,7 @@ impl App {
             "widget-plus" => {
                 self.remember();
                 widgets::add(&mut self.store.config, v);
+                homes::renumber(&mut self.store.config);
                 self.home_changed(true);
             }
             "widget-double" => self.change_widgets(|list| {
@@ -110,7 +125,7 @@ impl App {
                 self.home_changed(false);
             }
             "minuteur-go" | "minuteur-repos" => {
-                if let Some(widget) = self.store.config.widgets.iter().find(|w| w.id == msg.id).cloned() {
+                if let Some(widget) = homes::widget(&self.store.config, msg.id).cloned() {
                     let phase = match (widget.kind.as_str(), msg.a.as_str()) {
                         ("minuteur", _) => Phase::Minuteur,
                         (_, "minuteur-go") => Phase::Travail,
@@ -248,6 +263,17 @@ impl App {
                     self.live.playing |= !self.store.config.sounds.is_empty() && v != "0";
                     self.play(false);
                     self.home_changed(false);
+                } else if let Some((id, key)) = other.strip_prefix("page:").and_then(|r| r.split_once(':')) {
+                    let id = id.parse().unwrap_or(0);
+                    let Some(home) = self.store.config.homes.iter_mut().find(|h| h.id == id) else { return true };
+                    match key {
+                        "nom" => home.name = v.trim().chars().take(30).collect(),
+                        "theme" => home.theme = v.into(),
+                        "debut" => home.from = v.parse().unwrap_or(0).min(23),
+                        "fin" => home.to = v.parse().unwrap_or(0).min(23),
+                        _ => {}
+                    }
+                    self.home_changed(true);
                 } else if let Some(id) = other.strip_prefix("widget-visible:") {
                     let id = id.parse().unwrap_or(0);
                     self.change_widgets(|list| {
@@ -286,8 +312,31 @@ impl App {
     fn change_widgets(&mut self, change: impl FnOnce(&mut Vec<Widget>)) {
         self.remember();
         change(&mut self.store.config.widgets);
+        homes::renumber(&mut self.store.config);
         self.home_changed(true);
         self.ask_weather();
+    }
+
+    pub(super) fn show_home(&mut self, id: u32) {
+        if homes::show(&mut self.store.config, id) {
+            self.undo.clear();
+            self.home_changed(true);
+            self.ask_weather();
+        }
+    }
+
+    /// Pages à heure fixe. Agit au changement d'heure seulement : un choix fait à la main tient jusque-là.
+    pub(super) fn turn_home(&mut self) {
+        let Some(shift) = self.clock.0 else { return };
+        let hour = (now() as i64 + shift * 60).div_euclid(3600).rem_euclid(24) as u32;
+        let before = self.clock.1.replace(hour);
+        if before == Some(hour) {
+            return;
+        }
+        let config = &self.store.config;
+        if let Some(id) = homes::due(config, hour, before.is_none()).or_else(|| homes::over(config, hour)) {
+            self.show_home(id);
+        }
     }
 
     /// `structure` : redessiner aussi les réglages, qui listent les widgets et les fonds.
@@ -405,6 +454,7 @@ impl App {
         if find(&self.store.config.widgets).is_none() {
             self.remember();
             widgets::add(&mut self.store.config, "pomodoro");
+            homes::renumber(&mut self.store.config);
         }
         let Some(widget) = find(&self.store.config.widgets) else { return };
         if self.store.focus.timer(widget.id).is_some() {
@@ -431,8 +481,8 @@ impl App {
     }
 
     pub(super) fn timer(&mut self) {
-        let widgets = self.store.config.widgets.clone();
-        let find = |id: u32| widgets.iter().find(|w| w.id == id);
+        let config = self.store.config.clone();
+        let find = |id: u32| homes::widget(&config, id);
         let over = self.store.focus.finish(|id| find(id).map_or(4, |w| w.number("cycle")));
         for (id, phase, next) in &over {
             self.sound("F.carillon()");
@@ -445,7 +495,7 @@ impl App {
     }
 
     pub(super) fn start_phase(&mut self, widget: u32, phase: Phase) {
-        if let Some(widget) = self.store.config.widgets.iter().find(|w| w.id == widget).cloned() {
+        if let Some(widget) = homes::widget(&self.store.config, widget).cloned() {
             self.start_timer(&widget, phase);
         }
     }

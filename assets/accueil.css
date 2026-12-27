@@ -117,3 +117,13 @@
   .widget .compte span { font-size: 44px; }
   .recherche { height: 50px; }
 }
+
+/* Pages d'accueil -------------------------------------------------------- */
+.pages { position: fixed; left: 50%; bottom: 14px; translate: -50% 0; display: flex; gap: 4px; padding: 4px; max-width: calc(100vw - 150px); overflow-x: auto; scrollbar-width: none; border-radius: 99px; color: var(--texte); background: color-mix(in srgb, var(--barre) 72%, transparent); backdrop-filter: blur(12px); border: var(--bord) solid color-mix(in srgb, var(--texte) 12%, transparent); opacity: .55; transition: opacity .18s; }
+.pages:is(:hover, :focus-within) { opacity: 1; }
+.pages button { display: flex; align-items: center; gap: 6px; flex: none; height: 30px; padding: 0 11px; border-radius: 99px; transition: background .15s; }
+.pages button:hover { background: var(--survol); }
+.pages button[aria-current] { background: var(--accent); color: var(--sur-accent); }
+.pages button:not([aria-current]) span { display: none; }
+.pages:is(:hover, :focus-within) button span { display: inline; }
+[data-edition] .pages { display: none; }

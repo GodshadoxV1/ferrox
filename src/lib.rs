@@ -9,6 +9,7 @@ mod ext;
 mod film;
 mod focus;
 mod handlers;
+mod homes;
 mod import;
 mod keys;
 #[cfg(target_os = "macos")]

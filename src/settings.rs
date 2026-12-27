@@ -446,6 +446,48 @@ fn widget_field(widget: &Widget, option: &widgets::Opt) -> String {
     setting(option.name, "", &control)
 }
 
+fn homes_card(config: &Config) -> String {
+    let mut rows = String::new();
+    let hours: Vec<(String, String)> = (0..24).map(|h| (h.to_string(), format!("{h} h"))).collect();
+    let hours: Vec<(&str, &str)> = hours.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let mut themes = vec![("", "Couleurs du navigateur")];
+    themes.extend(Theme::builtin().iter().chain(&config.custom_themes).map(|t| (t.id.as_str(), t.name.as_str())));
+    for home in &config.homes {
+        let id = home.id;
+        let here = id == config.home_id;
+        _ = write!(
+            rows,
+            r#"<details id="page-{id}" class="reglage-widget"><summary>{}<span>{}</span>{}</summary>{}{}{}<div class="actions"><button class="btn" data-a="page-moins" data-id="{id}" data-sur="Confirmer la suppression"{}>Supprimer</button></div></details>"#,
+            icon(&home.icon),
+            esc(&home.name),
+            if here {
+                r#"<small>affichée</small>"#.into()
+            } else {
+                format!(r#"<button class="btn" data-a="page-choix" data-id="{id}">Afficher</button>"#)
+            },
+            setting("Nom", "", &format!(r#"<input class="champ" data-c="page:{id}:nom" value="{}" maxlength="30">"#, esc(&home.name))),
+            setting("Couleurs", "Pour cette page seulement.", &select(&format!("page:{id}:theme"), &home.theme, &themes)),
+            setting(
+                "Afficher d’elle-même",
+                "De telle heure à telle heure. Deux heures égales : jamais.",
+                &(select(&format!("page:{id}:debut"), &home.from.to_string(), &hours)
+                    + &select(&format!("page:{id}:fin"), &home.to.to_string(), &hours)),
+            ),
+            if config.homes.len() < 2 { " disabled" } else { "" },
+        );
+    }
+    rows += r#"<div class="outils">"#;
+    for (id, name, image, ..) in crate::homes::TEMPLATES {
+        _ = write!(rows, r#"<button class="jeton" data-a="page-plus" data-v="{id}">{}{name}</button>"#, icon(image));
+    }
+    rows += r#"<button class="jeton" data-a="page-plus" data-v="copie">Copier la page affichée</button></div>"#;
+    card(
+        "Pages d’accueil",
+        "Chaque page garde ses widgets, son fond, ses raccourcis et ses couleurs. Les réglages ci-dessous sont ceux de la page affichée.",
+        &rows,
+    )
+}
+
 fn widgets_section(config: &Config) -> String {
     let mut list = String::new();
     for widget in &config.widgets {
@@ -488,7 +530,7 @@ fn widgets_section(config: &Config) -> String {
     saved += r#"</div><div class="actions"><input id="disposition-nom" class="champ" placeholder="Nom de la disposition" aria-label="Nom de la disposition" maxlength="40"><button class="btn" data-a="disposition-plus" data-lit="disposition-nom">Enregistrer l’actuelle</button><button class="btn" data-a="widgets-defaire">Annuler le dernier changement</button></div>"#;
     let move_all =
         r#"<div class="actions"><button class="btn fort" data-edition>Déplacer et redimensionner</button></div>"#;
-    card("Sur votre page", "Dépliez un widget pour le régler.", &(list + move_all))
+    homes_card(config) + &card("Sur votre page", "Dépliez un widget pour le régler.", &(list + move_all))
         + &card("Ajouter", "", &add)
         + &card(
             "Dispositions",

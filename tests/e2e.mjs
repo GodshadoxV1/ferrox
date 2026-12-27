@@ -311,6 +311,28 @@ await check("nouvel onglet : raccourcis choisis à la main", async () => {
   await until("retiré", () => js(NEW, `document.querySelectorAll("div.raccourci").length === 0`));
   await act("fermer-actif");
 });
+await check("pages d’accueil : créée d’un modèle, réglée, puis retour", async () => {
+  const NEW = "ferrox://newtab", kinds = () => js(NEW, `[...document.querySelectorAll(".widget")].map(w => w.classList[1]).join()`);
+  await act("nouveau");
+  await until("widgets", async () => (await kinds()) !== "");
+  const before = await kinds();
+  assert.equal(await js(NEW, `!!document.querySelector(".pages")`), false);
+  await click(NEW, '[data-a="page-plus"][data-v="minimale"]');
+  await until("modèle", async () => (await kinds()) === "w-horloge,w-recherche");
+  assert.equal(await js(NEW, `document.querySelectorAll(".pages > button").length`), 2);
+  const bar = () => js(NEW, `getComputedStyle(document.documentElement).getPropertyValue("--barre")`);
+  assert.equal(await bar(), "#eef3f7", "couleurs de la page");
+  assert.notEqual(await top(`getComputedStyle(document.documentElement).getPropertyValue("--barre")`), "#eef3f7", "le reste ne change pas");
+  await click(NEW, ".pages button");
+  await until("retour", async () => (await kinds()) === before);
+  await type(TOP, "#url", "> page minimaliste");
+  await until("palette", () => js("ferrox://pop", `document.querySelector("#s0 .titre")?.textContent === "Minimaliste"`));
+  await press(TOP, "#url", "Enter");
+  await until("palette appliquée", async () => (await kinds()) === "w-horloge,w-recherche");
+  await click(NEW, ".pages button");
+  await until("première page", async () => (await kinds()) === before);
+  await act("fermer-actif");
+});
 await check("tâches et minuteur, gardés d’un onglet à l’autre", async () => {
   await act("nouveau");
   await until("panneau", () => js(NEW, `!!document.querySelector("#panneau .carte")`));

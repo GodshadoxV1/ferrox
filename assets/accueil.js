@@ -98,6 +98,7 @@
   };
   const equip = (el) => {
     const id = el.dataset.w;
+    if (id === "pages") return; // les pages d'accueil ne sont pas un widget
     el.insertAdjacentHTML("beforeend", `<div class="widget-outils"><button data-regler="${id}" title="Régler" aria-label="Régler"><svg viewBox="0 0 16 16"><path d="M3 5h6M12 5h1M3 11h1M7 11h6M10.500 3.500v3M5.500 9.500v3"/></svg></button><button data-a="widget-moins" data-id="${id}" title="Supprimer" aria-label="Supprimer"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>`);
     if ("edition" in root.dataset) el.tabIndex = 0;
   };

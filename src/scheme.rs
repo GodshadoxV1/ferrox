@@ -6,14 +6,15 @@
 use crate::{
     app::{Ev, emit},
     film::{self, Film, Webm},
+    homes,
     store::{Config, data_dir},
     view,
 };
 use cef::{rc::*, sys::cef_scheme_options_t as opt, *};
 use serde::Deserialize;
 use std::{
+    borrow::Cow,
     fs::File,
-    hash::{BuildHasher, RandomState},
     io::{Cursor, Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::{Arc, LazyLock, Mutex, PoisonError, RwLock},
@@ -24,9 +25,11 @@ pub const SCHEME: &str = "ferrox";
 pub static CONFIG: LazyLock<RwLock<Config>> = LazyLock::new(RwLock::default);
 static TOKEN: LazyLock<String> = LazyLock::new(random);
 
-/// 128 bits tirés du générateur du système (clés de `RandomState`).
+/// 128 bits tirés du générateur du système.
 fn random() -> String {
-    format!("{:016x}{:016x}", RandomState::new().hash_one(0), RandomState::new().hash_one(1))
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).expect("générateur aléatoire du système");
+    format!("{:032x}", u128::from_ne_bytes(bytes))
 }
 
 /// Message envoyé par l'interface.
@@ -113,7 +116,8 @@ wrap_scheme_handler_factory! {
 fn page(name: &str) -> Answer {
     let config = CONFIG.read().expect("réglages");
     let nonce = random();
-    let css = view::css(&config, name != "settings");
+    let dressed = if name == "newtab" { homes::dressed(&config) } else { Cow::Borrowed(&*config) };
+    let css = view::css(&dressed, name != "settings");
     match view::shell(name, &css, &view::classes(&config, name), &TOKEN, &nonce) {
         Some(html) => {
             let policy = format!(

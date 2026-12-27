@@ -2,7 +2,7 @@
 
 use crate::{
     focus::Focus,
-    keys, modules,
+    homes, keys, modules,
     widgets::{self, Layout, Widget},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -218,6 +218,9 @@ pub struct Config {
     pub focus_block: bool,
     /// Raccourcis de la page Nouvel onglet, ajoutés à la main.
     pub shortcuts: Vec<Link>,
+    /// Pages d'accueil, vide tant qu'il n'y en a qu'une. Voir [`crate::homes`].
+    pub homes: Vec<homes::Home>,
+    pub home_id: u32,
     /// Version de l'apparence de base ; absente (0) avant la 0.3.
     #[serde(default)]
     pub look: u32,
@@ -335,6 +338,8 @@ impl Default for Config {
             focus_sites: "youtube.com\ninstagram.com\ntiktok.com\nx.com\nfacebook.com\nreddit.com\ntwitch.tv".into(),
             focus_block: false,
             shortcuts: Vec::new(),
+            homes: Vec::new(),
+            home_id: 0,
             look: LOOK,
             restore: true,
             sleep_minutes: 30,
@@ -474,6 +479,8 @@ impl Config {
                     sound_files: old.sound_files,
                     mixes: old.mixes,
                     shortcuts: old.shortcuts,
+                    homes: old.homes,
+                    home_id: old.home_id,
                     extensions: old.extensions,
                     welcomed: true,
                     ..new
@@ -633,6 +640,7 @@ impl Store {
         keys::clean(&mut config.keys);
         modules::clean_toolbar(&mut config.toolbar);
         widgets::clean(&mut config.widgets);
+        homes::clean(&mut config);
         config.layouts.iter_mut().for_each(|l| widgets::clean(&mut l.widgets));
         Self {
             dir: dir.into(),

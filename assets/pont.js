@@ -96,6 +96,13 @@
     steps();
   };
 
+  if (document.documentElement.dataset.vue === "haut") {
+    // Les pages à heure fixe suivent l'heure d'ici, changement d'heure compris.
+    const zone = () => send("fuseau", { v: String(-new Date().getTimezoneOffset()) });
+    zone();
+    setInterval(zone, 600000);
+  }
+
   window.F = {
     patch, send,
     section: (name, text = "") => { section = name || section; query = text; if (settings && $("filtre")) $("filtre").value = text; sort(); },

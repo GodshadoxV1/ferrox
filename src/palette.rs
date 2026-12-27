@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Commandes simples : action, nom, et mots qui la font trouver aussi.
-pub const COMMANDS: [(&str, &str, &str); 31] = [
+pub const COMMANDS: [(&str, &str, &str); 32] = [
     ("nouveau", "Nouvel onglet", ""),
     ("prive", "Nouvel onglet privé", "incognito navigation privée"),
     ("rouvrir", "Rouvrir l’onglet fermé", "restaurer"),
@@ -22,6 +22,7 @@ pub const COMMANDS: [(&str, &str, &str); 31] = [
     ("tout-dormir", "Mettre les autres onglets en veille", "mémoire suspendre libérer"),
     ("travail", "Commencer une séance de travail", "concentration focus pomodoro minuteur"),
     ("clair-sombre", "Passer du clair au sombre", "thème nuit jour"),
+    ("accueil-suivant", "Page d’accueil suivante", "disposition"),
     ("fond-suivant", "Fond d’écran suivant", "image wallpaper"),
     ("ambiance", "Lire ou arrêter l’ambiance sonore", "musique sons pluie"),
     ("page:history", "Historique", "onglets fermés"),
@@ -103,8 +104,8 @@ pub fn find(store: &Store, open: &[TabInfo], spaces: &[(u32, String)], typed: &s
     for module in &modules::MODULES {
         add("module", "Apparence", module.name, format!("module={}", module.id));
     }
-    for layout in &config.layouts {
-        add("home", "Disposition", &layout.name, format!("disposition={}", layout.name));
+    for home in &config.homes {
+        add("home", "Page d’accueil", &home.name, format!("page-choix={}", home.id));
     }
     out.extend(tabs(open, typed));
     for (n, tab) in store.session.closed.iter().enumerate().rev() {

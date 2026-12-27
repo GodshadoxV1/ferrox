@@ -13,6 +13,7 @@ use crate::{
     engine, ext,
     focus::Phase,
     handlers::{FULLSCREEN, MENU, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
+    homes,
     import::{self, Found, Preview},
     keys::NUMBERS,
     meteo::Weather,
@@ -29,6 +30,7 @@ use crate::{
 };
 use cef::{rc::*, *};
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -441,6 +443,8 @@ pub(crate) struct App {
     sources: Vec<import::Source>,
     /// Rubrique ou recherche à montrer dès que les réglages sont prêts.
     goal: Option<String>,
+    /// Décalage de l'heure locale, en minutes, et dernière heure vue.
+    clock: (Option<i64>, Option<u32>),
     toast: String,
     toasts: u32,
     /// Genre de fichiers et recherche de la page des téléchargements.
@@ -508,6 +512,7 @@ impl App {
             frozen: false,
             sources: Vec::new(),
             goal: None,
+            clock: (None, None),
             toast: String::new(),
             toasts: 0,
             dl_view: Default::default(),
@@ -732,6 +737,7 @@ impl App {
             Ev::Tick => {
                 self.probe_idle();
                 self.close_brief();
+                self.turn_home();
                 self.turn_wall();
                 self.ask_weather();
                 later(Ev::Tick, 60_000);
@@ -1402,7 +1408,8 @@ impl App {
         let config = &self.store.config;
         CONFIG.write().expect("réglages").clone_from(config);
         let script = |view: &str| {
-            let css = view::css(config, view != "settings");
+            let dressed = if view == "newtab" { homes::dressed(config) } else { Cow::Borrowed(config) };
+            let css = view::css(&dressed, view != "settings");
             format!("F.css({},{})", json(&css), json(&view::classes(config, view)))
         };
         for (ui, name) in [(&self.top, "haut"), (&self.side, "cote"), (&self.pop, "pop")] {
@@ -1689,6 +1696,13 @@ impl App {
                 self.restyle();
                 self.render_settings();
             }
+            "accueil-suivant" => {
+                let config = &self.store.config;
+                let at = config.homes.iter().position(|h| h.id == config.home_id).map_or(0, |n| n + 1);
+                if let Some(id) = config.homes.get(at % config.homes.len().max(1)).map(|h| h.id) {
+                    self.show_home(id);
+                }
+            }
             "fond-suivant" => self.next_wall(),
             "ambiance" => self.toggle_sound(),
             "travail" => self.toggle_work(),
@@ -1956,6 +1970,10 @@ impl App {
                     })));
                 });
                 self.render_settings();
+            }
+            "fuseau" => {
+                self.clock.0 = msg.v.parse().ok();
+                self.turn_home();
             }
             "rouvrir-lot" => {
                 self.close_popup();

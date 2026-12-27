@@ -16,7 +16,7 @@ const fn action(id: &'static str, name: &'static str, default: &'static str) -> 
     Action { id, name, default }
 }
 
-pub const ACTIONS: [Action; 32] = [
+pub const ACTIONS: [Action; 33] = [
     action("nouveau", "Nouvel onglet", "Ctrl+T"),
     action("prive", "Nouvel onglet privé", "Ctrl+Maj+N"),
     action("rouvrir", "Rouvrir l’onglet fermé", "Ctrl+Maj+T"),
@@ -46,6 +46,7 @@ pub const ACTIONS: [Action; 32] = [
     action("page:downloads", "Téléchargements", "Ctrl+J"),
     action("page:settings", "Réglages", "Ctrl+,"),
     action("clair-sombre", "Clair ou sombre", ""),
+    action("accueil-suivant", "Page d’accueil suivante", ""),
     action("fond-suivant", "Fond d’écran suivant", ""),
     action("ambiance", "Lire ou arrêter l’ambiance", ""),
     action("quitter", "Quitter", "Ctrl+Q"),

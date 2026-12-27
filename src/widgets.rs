@@ -6,6 +6,7 @@
 use crate::{
     ambiance,
     focus::{self, Focus},
+    homes,
     meteo::Weather,
     nav,
     store::{Config, Link, Store, free_id, rgb},
@@ -181,12 +182,14 @@ impl Widget {
 }
 
 /// Dispositions fournies.
-pub const PRESETS: [(&str, &str); 5] = [
+pub const PRESETS: [(&str, &str); 7] = [
     ("ferrox", "Ferrox"),
     ("minimal", "Minimale"),
     ("travail", "Travail"),
     ("detente", "Détente"),
     ("tableau", "Tableau de bord"),
+    ("jeux", "Jeux"),
+    ("multimedia", "Multimédia"),
 ];
 
 pub fn preset(id: &str) -> Vec<Widget> {
@@ -211,6 +214,20 @@ pub fn preset(id: &str) -> Vec<Widget> {
             ("notes", 1, 7, 5, 7),
             ("favoris", 18, 1, 5, 6),
             ("taches", 18, 8, 5, 6),
+        ],
+        "jeux" => &[
+            ("horloge", 1, 1, 8, 3),
+            ("recherche", 1, 5, 9, 2),
+            ("raccourcis", 1, 8, 13, 7),
+            ("favoris", 18, 1, 5, 8),
+            ("ambiance", 18, 10, 5, 5),
+        ],
+        "multimedia" => &[
+            ("horloge", 6, 1, 12, 3),
+            ("recherche", 7, 5, 10, 2),
+            ("raccourcis", 5, 8, 14, 7),
+            ("ambiance", 1, 1, 4, 9),
+            ("meteo", 19, 1, 4, 5),
         ],
         _ => &[("horloge", 6, 2, 12, 4), ("recherche", 7, 7, 10, 2), ("raccourcis", 5, 10, 14, 5)],
     };
@@ -296,6 +313,9 @@ pub fn page(store: &Store, live: &Live, private: bool) -> String {
             f64::from(widget.number("echelle")) / 100.0,
             content(widget, store, live, private),
         );
+    }
+    if !private {
+        out += &homes::dock(config);
     }
     out
 }
