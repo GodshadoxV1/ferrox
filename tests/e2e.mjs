@@ -2,7 +2,7 @@
 // Usage : node tests/e2e.mjs <exécutable> [port] [options Chromium…]
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
@@ -23,6 +23,7 @@ const site = createServer((req, res) => {
     return ok ? html("<title>Entré</title>ouvert") : html("non", 401, { "WWW-Authenticate": 'Basic realm="x"' });
   }
   if (req.url === "/deux") return html(`<title>${EVIL.replaceAll("<", "&lt;")}</title><p id=o></p><script>o.textContent=!!window.opener</script>mot mot mot`);
+  if (req.url === "/compte") return html(`<title>Compte</title><form><input id=nom name=login><input id=mot type=password></form>`);
   if (req.url === "/form") return html("<title>Formulaire</title><input>");
   html(`<title>Accueil test</title><a id=lien href=/deux target=_blank rel=opener>lien</a><a id=zip href=/zip>zip</a>`);
 }).listen(0, "127.0.0.1");
@@ -40,7 +41,7 @@ const until = async (what, test, ms = 15000) => {
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
-    try { const value = await test(); if (value) return value; } catch (e) { last = e; }
+    try { const value = await test(); last = undefined; if (value) return value; } catch (e) { last = e; }
     await sleep(100);
   }
   throw new Error(`Délai dépassé : ${what}${last ? ` (${last.message})` : ""}`);
@@ -79,7 +80,9 @@ const check = async (name, run) => {
 
 await start();
 await check("démarre sur la page Nouvel onglet", async () => {
-  await until("horloge", () => js("ferrox://newtab", `document.querySelector("#heure").textContent.length === 5`));
+  await until("accueil du premier lancement", () => js("ferrox://welcome", `document.querySelectorAll("[data-etape]:not([hidden])").length === 1`));
+  await click("ferrox://welcome", '[data-a="bienvenue-fin"]').catch(() => {}); // la page part avant de répondre
+  await until("horloge", () => js("ferrox://newtab", `document.querySelector(".heure").textContent.length === 5`));
   await until("onglet", async () => (await tabs()).length === 1);
 });
 await check("navigue depuis la barre d’adresse", async () => {
@@ -155,16 +158,16 @@ await check("onglet privé : rien dans l’historique ni les cookies partagés",
 await check("réglages : thème, couleur personnelle, onglets sur le côté", async () => {
   await act("page:settings");
   await until("thèmes", () => js(SET, `document.querySelectorAll(".theme").length === 18`));
-  await click(SET, '.theme[data-v="papier"]');
+  await click(SET, '#themes .theme[data-v="papier"]');
   const color = () => top(`getComputedStyle(document.documentElement).getPropertyValue("--barre")`);
   await until("papier", async () => (await color()) === "#f4f1ea");
   await type(SET, '[data-i="couleur:accent"]', "#123456");
   await until("copie", () => js(SET, `document.querySelectorAll(".theme").length === 19`));
-  await type(SET, '[data-i="regler:side_tabs"]', "true");
+  await type(SET, '[data-i="regler:side_tabs"][value="true"]', "true");
   await until("colonne", () => js("ferrox://cote", `document.querySelectorAll(".onglet").length >= 2`));
   await type(SET, '[data-i="regler:css"]', "body { --essai: 1 }");
   await until("css", () => top(`getComputedStyle(document.body).getPropertyValue("--essai") === "1"`));
-  await type(SET, '[data-i="regler:side_tabs"]', "false");
+  await type(SET, '[data-i="regler:side_tabs"][value="false"]', "false");
 });
 await check("réglages : modules, rubriques et recherche", async () => {
   await click(SET, "#module-linear");
@@ -195,43 +198,66 @@ const pick = (selector, name, type, bytes) => js(SET, `(() => {
     i.files = d.files; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
 const FOND = '[data-i="fond"]';
 await check("les boutons d’import ouvrent bien le choix de fichier", async () => {
-  for (const name of ["fond", "import-fichier"]) {
+  for (const name of ["fond"]) {
     assert.ok(await js(SET, `(() => { const i = document.querySelector('[data-i="${name}"]'); let asked = false;
       i.addEventListener("click", (e) => { e.preventDefault(); asked = true; }, { once: true }); i.closest(".btn").click(); return asked; })()`), name);
   }
 });
-const stored = () => existsSync(join(data, "fond")) ? readFileSync(join(data, "fond")) : Buffer.alloc(0);
+const walls = () => existsSync(join(data, "fonds")) ? readdirSync(join(data, "fonds")).filter((f) => !f.endsWith(".mini")) : [];
+const stored = (id) => existsSync(join(data, "fonds", id)) ? readFileSync(join(data, "fonds", id)) : Buffer.alloc(0);
 await check("fond d’écran : image animée, puis vidéo H.264 convertie et lue en boucle", async () => {
   // GIF 1×1 de deux images.
   const gif = Buffer.from("R0lGODlhAQABAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==", "base64");
   await pick(FOND, "a.gif", "image/gif", gif);
-  await until("gif", () => stored().equals(gif));
+  await until("gif", () => stored("1").equals(gif));
   await pick(FOND, "piege.mp4", "video/mp4", Buffer.from("<html><script>alert(1)</script>"));
   await until("refus", () => js(SET, `/Format non reconnu/.test(document.querySelector("#retour-fond").textContent)`));
-  assert.ok(stored().equals(gif), "un fichier refusé a remplacé le fond");
+  assert.deepEqual(walls(), ["1"], "un fichier refusé est entré dans la bibliothèque");
   await pick(FOND, "a.mp4", "video/mp4", readFileSync(new URL("film.mp4", import.meta.url)));
-  await until("webm", () => stored().readUInt32BE(0) === 0x1A45DFA3, 15000);
+  await until("webm", () => stored("2").readUInt32BE(0) === 0x1A45DFA3, 15000);
   await act("nouveau");
   const NEW = "ferrox://newtab", video = (e) => js(NEW, `(() => { const v = document.querySelector("#film video"); return ${e}; })()`);
   await until("lecture", () => video(`v.videoWidth === 64 && !v.paused && v.currentTime > .3`));
   assert.ok(Math.abs(await video("v.duration") - 2) < .15, `durée ${await video("v.duration")}`);
   await js(NEW, `new Promise((r) => { const v = document.querySelector("#film video"); let last = 0; v.ontimeupdate = () => { if (v.currentTime < last) r(); last = v.currentTime; }; })`);
   await act("fermer-actif");
+  await click(SET, "#fond-1 [data-a='fond-moins'], [data-a='fond-moins'][data-v='1']");
+  await until("suppression", () => walls().join() === "2");
   await type(SET, '[data-i="regler:wallpaper"]', false);
 });
-await check("nouvel onglet : panneau et raccourcis choisis à la main", async () => {
-  const NEW = "ferrox://newtab";
+const NEW = "ferrox://newtab", kinds = () => js(NEW, `[...document.querySelectorAll(".widget")].map((e) => e.className.match(/w-(\\w+)/)[1]).join()`);
+await check("nouvel onglet : widgets ajoutés, réglés, déplacés, annulés", async () => {
   await act("nouveau");
   await until("panneau", () => js(NEW, `!!document.querySelector("#panneau .carte")`));
   assert.ok(await js(NEW, `document.querySelector("#panneau").inert && document.querySelectorAll("div.raccourci").length === 0`));
   await click(NEW, "#tiroir");
   await click(NEW, "#panneau [data-rubrique=widgets]");
-  await click(NEW, "#panneau section:not([hidden]) .aide");
-  assert.deepEqual(await js(NEW, `[document.querySelector("#panneau").inert, document.querySelector("#panneau section:not([hidden]) small").hidden, document.querySelector('[data-i="regler:search"]').checked]`), [false, false, true]);
-  await type(NEW, '#panneau [data-i="regler:clock"]', false);
-  await until("sans horloge", () => js(NEW, `!document.querySelector("#heure") && !document.querySelector("#panneau").inert`));
-  await type(NEW, '#panneau [data-i="regler:clock"]', true);
-  await until("horloge", () => js(NEW, `!!document.querySelector("#heure")`));
+  const start = await kinds();
+  await click(NEW, '#panneau [data-a="widget-plus"][data-v="message"]');
+  await until("message", async () => (await kinds()) === start + ",message");
+  const id = await js(NEW, `document.querySelector(".w-message").dataset.w`);
+  await js(NEW, `(() => { const e = document.querySelector('#panneau [data-c="widget:${id}:texte"]'); e.value = ${JSON.stringify(EVIL)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await until("texte", () => js(NEW, `document.querySelector(".w-message p").textContent === ${JSON.stringify(EVIL)}`));
+  await js(NEW, `F.edition(true)`);
+  const place = () => js(NEW, `document.querySelector(".w-message").dataset.case`);
+  const before = await place();
+  await press(NEW, ".w-message", "ArrowDown");
+  await until("déplacement", async () => +(await place()).split(" ")[1] === +before.split(" ")[1] + 1);
+  await click(NEW, ".w-message [data-regler]");
+  await until("réglages du widget", () => js(NEW, `!document.querySelector("#panneau").inert && document.querySelector("#reglages-${id}").open`));
+  await click(NEW, "#edition-fin");
+  assert.ok(await js(NEW, `!("edition" in document.documentElement.dataset)`));
+  await type(NEW, `#panneau [data-i="widget-visible:${id}"]`, false);
+  await until("masqué", async () => (await kinds()) === start);
+  await click(NEW, `#panneau [data-a="disposition"][data-v="travail"]`);
+  await until("disposition", async () => /pomodoro.*suivi.*taches/.test(await kinds()));
+  await click(NEW, '#panneau [data-a="widgets-defaire"]');
+  await until("annulée", async () => (await kinds()) === start);
+  await act("fermer-actif");
+});
+await check("nouvel onglet : raccourcis choisis à la main", async () => {
+  await act("nouveau");
+  await until("formulaire", () => js(NEW, `!!document.querySelector("#ajout")`));
   const add = async (url, name) => {
     await js(NEW, `document.querySelector("#ajout-url").value = ${JSON.stringify(url)}; document.querySelector("#ajout-nom").value = ${JSON.stringify(name)}; 0`);
     await click(NEW, "#ajout .btn");
@@ -244,10 +270,105 @@ await check("nouvel onglet : panneau et raccourcis choisis à la main", async ()
   await until("retiré", () => js(NEW, `document.querySelectorAll("div.raccourci").length === 0`));
   await act("fermer-actif");
 });
+await check("tâches et minuteur, gardés d’un onglet à l’autre", async () => {
+  await act("nouveau");
+  await until("panneau", () => js(NEW, `!!document.querySelector("#panneau .carte")`));
+  await click(NEW, '#panneau [data-a="disposition"][data-v="travail"]');
+  await until("champ", () => js(NEW, `!!document.querySelector("#tache")`));
+  await type(NEW, "#tache", "Essayer Ferrox");
+  await press(NEW, "#tache", "Enter");
+  await until("tâche", () => js(NEW, `/Essayer Ferrox/.test(document.querySelector(".w-taches").textContent) && document.querySelector("#tache").value === ""`));
+  await click(NEW, '.w-pomodoro [data-a="minuteur-go"]');
+  await until("compte à rebours", () => js(NEW, `/^24:5/.test(document.querySelector(".w-pomodoro [data-fin]").textContent)`));
+  await click(NEW, '.w-pomodoro [data-a="minuteur-stop"]');
+  await until("arrêt", () => js(NEW, `!!document.querySelector('.w-pomodoro [data-a="minuteur-go"]')`));
+  await click(NEW, '#panneau [data-a="disposition"][data-v="ferrox"]');
+  await act("fermer-actif");
+});
+await check("ambiances : plusieurs sons joués ensemble, puis arrêt", async () => {
+  await act("nouveau");
+  await until("panneau", () => js(NEW, `!!document.querySelector("#panneau .carte")`));
+  await click(NEW, '#panneau [data-a="disposition"][data-v="detente"]');
+  await until("lecteur", () => js(NEW, `!!document.querySelector('.w-ambiance [data-a="son"]')`));
+  for (const n of [0, 1]) await click(NEW, `.w-ambiance [data-a="son"]:not([aria-pressed="true"])`), await sleep(300);
+  await until("deux sons", () => top(`F.sons === 2`));
+  await act("ambiance");
+  await until("silence", () => top(`F.sons === 0`));
+  await click(NEW, '#panneau [data-a="disposition"][data-v="ferrox"]');
+  await act("fermer-actif");
+});
+await check("moteurs : mot-clé, ajout, refus d’une adresse invalide", async () => {
+  await click(SET, "#aller-moteurs");
+  const save = async (name, key, url) => {
+    if (!await js(SET, `!!document.querySelector("#moteur-url")`)) await click(SET, '[data-a="moteur-modifier"][data-v="+"]');
+    await until("formulaire", () => js(SET, `!!document.querySelector("#moteur-url")`));
+    await js(SET, `[["nom", ${JSON.stringify(name)}], ["cle", ${JSON.stringify(key)}], ["url", ${JSON.stringify(url)}]].forEach(([n, v]) => { document.querySelector("#moteur-" + n).value = v; }); 0`);
+    await click(SET, '[data-a="moteur-garder"]');
+  };
+  await save("Piège", "x", "javascript:alert('%s')");
+  await until("refus", () => js(SET, `/https/.test(document.querySelector("#retour-moteur").textContent)`));
+  await save("Essai", "g", base + "/form?q=%s");
+  await until("mot-clé pris", () => js(SET, `/déjà/.test(document.querySelector("#retour-moteur").textContent)`));
+  await save("Essai", "zz", base + "/form?q=%s");
+  await until("ajouté", () => js(SET, `/Essai/.test(document.body.textContent) && !document.querySelector("#moteur-url")`));
+  await act("nouveau");
+  await visit("zz deux mots");
+  await until("recherche", async () => (await targets()).some((t) => /\/form\?q=deux(\+|%20)mots$/.test(t.url)));
+  await act("fermer-actif");
+});
+await check("onglets : épinglé, groupe, espace de travail", async () => {
+  await act("nouveau");
+  await until("onglet", () => js(NEW, "true"));
+  const count = (await tabs()).length;
+  await act("epingler");
+  await until("épinglé en tête", () => top(`document.querySelector(".onglet").matches(".epingle.actif")`));
+  await act("epingler");
+  await until("détaché", () => top(`!document.querySelector(".epingle")`));
+  const menu = async (button) => {
+    await top(`(() => { const e = document.querySelector(".onglet.actif"), r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + 5, clientY: r.y + 5 })); })()`);
+    await until(button, () => js("ferrox://pop", `!!document.querySelector('[data-a="${button}"]')`));
+    await click("ferrox://pop", `[data-a="${button}"]`);
+  };
+  await menu("onglet-groupe-neuf");
+  await until("groupe", () => top(`!!document.querySelector(".etiquette")`));
+  await act("fermer-actif");
+  await until("groupe vide retiré", () => top(`!document.querySelector(".etiquette")`));
+  assert.equal((await tabs()).length, count - 1);
+});
+await check("mots de passe : chiffrés sur le disque, remplis au clic", async () => {
+  await act("page:passwords");
+  const PASS = "ferrox://passwords";
+  await until("formulaire", () => js(PASS, `!!document.querySelector("#mdp-site")`));
+  await js(PASS, `document.querySelector("#mdp-site").value = ${JSON.stringify("http://localhost:" + site.address().port)}; document.querySelector("#mdp-nom").value = "moi"; document.querySelector("#mdp-mot").value = "Tr3s-Secret"; 0`);
+  await click(PASS, '[data-a="mdp-plus"]');
+  await until("compte", () => js(PASS, `!!document.querySelector('[data-a="mdp-voir"]') && !document.body.textContent.includes("Tr3s-Secret")`));
+  const files = readdirSync(data, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.parentPath.includes("Chromium"));
+  for (const f of files) assert.ok(!readFileSync(join(f.parentPath, f.name)).includes("Tr3s-Secret"), `en clair dans ${f.name}`);
+  const page = `http://localhost:${site.address().port}/compte`;
+  await visit(page);
+  await until("clé", async () => (await tabs()).includes("Compte") && top(`!!document.querySelector('[data-a="remplir"]')`));
+  assert.equal(await js(page, `document.querySelector("#mot").value`), "", "rempli sans clic");
+  await click(TOP, '[data-a="remplir"]');
+  await until("rempli", () => js(page, `document.querySelector("#mot").value === "Tr3s-Secret" && document.querySelector("#nom").value === "moi"`));
+  await act("fermer-actif");
+});
+await check("retire les traqueurs connus, laisse passer le reste", async () => {
+  await act("nouveau");
+  await visit(base + "/form");
+  await until("page", async () => (await tabs()).includes("Formulaire"));
+  const load = (url) => js(base + "/form", `new Promise((r) => { const s = new Image(); s.onload = () => r("passe"); s.onerror = () => r("bloqué"); s.src = ${JSON.stringify(url)}; setTimeout(() => r("attente"), 4000); })`);
+  assert.equal(await load("https://www.google-analytics.com/collect?v=1"), "bloqué");
+  await act("fermer-actif");
+  await js(SET, "location.reload()").catch(() => {});
+  await until("compteur", () => js(SET, `/bloquées[^0-9]*[1-9]/.test(document.querySelector('[data-nom="confidentialite"]').textContent)`));
+});
 await check("importe des favoris exportés, avec leurs dossiers", async () => {
   const html = `<DL><p><DT><A HREF="https://importe.fr/">Importé</A><DT><H3>Dev</H3><DL><p><DT><A HREF="https://dev.fr/">Dev</A></DL></DL>`;
-  await pick('[data-i="import-fichier"]', "favoris.html", "text/html", html);
-  await until("réponse", () => js(SET, `/2 favoris et 0 pages/.test(document.querySelector("#retour-import").textContent)`));
+  await js(SET, `F.send("import-fichier", { v: ${JSON.stringify(html)} })`);
+  await until("aperçu", () => js(SET, `/2/.test(document.querySelector("#apercu-import").textContent)`));
+  assert.doesNotMatch(await top(`document.querySelector("#favoris").textContent`), /Importé/, "importé avant l’accord");
+  await click(SET, '[data-a="import-oui"]');
+  await until("réponse", () => js(SET, `/Favoris : 2 ajoutés/.test(document.querySelector("#retour-import").textContent)`));
   assert.match(await top(`document.querySelector("#favoris").textContent`), /Importé(?!.*Dev)/);
 });
 await check("un site ne peut ni lire ni piloter l’interface", async () => {
