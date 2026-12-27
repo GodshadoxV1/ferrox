@@ -3,7 +3,7 @@
 use crate::{
     film,
     import::{self, Found},
-    store::{Config, Link, Visit, data_dir, write_bytes},
+    store::{Config, Link, Session, Visit, data_dir, write_bytes},
 };
 use std::{
     collections::HashMap,
@@ -89,7 +89,16 @@ pub fn extract_extension(from: &Path, to: &Path, max: u64) -> Result<(), String>
 
 // ---------------------------------------------------------------- sauvegarde
 
-const DATA: [&str; 5] = ["reglages.json", "favoris.json", "historique.json", "productivite.json", "session.json"];
+const DATA: [&str; 6] = [
+    "reglages.json",
+    "favoris.json",
+    "productivite.json",
+    "session.json",
+    "historique.json",
+    "telechargements.json",
+];
+/// Ce qui raconte la navigation : absent d'une sauvegarde faite sans l'historique.
+const TRACES: [&str; 2] = ["historique.json", "telechargements.json"];
 /// Bibliothèques de fichiers, jointes telles quelles.
 const FOLDERS: [&str; 3] = ["fonds", "sons", "extensions"];
 
@@ -106,12 +115,19 @@ pub fn backup(to: &Path, history: bool, media: bool) -> Result<u64, String> {
         writeln!(zip, "Ferrox {}\nLes mots de passe ne sont pas dans ce fichier.", env!("CARGO_PKG_VERSION"))
             .map_err(|e| fail(&e))?;
         let mut files: Vec<(String, bool)> =
-            DATA.iter().filter(|n| history || **n != "historique.json").map(|n| ((*n).into(), true)).collect();
+            DATA.iter().filter(|n| history || !TRACES.contains(n)).map(|n| ((*n).into(), true)).collect();
         for folder in FOLDERS.iter().filter(|_| media) {
             walk(folder, &mut files);
         }
         for (name, small) in files {
             let Ok(mut file) = File::open(data_dir().join(&name)) else { continue };
+            if name == "session.json" && !history {
+                let mut session: Session = serde_json::from_reader(file).map_err(|e| fail(&e))?;
+                session.closed.clear();
+                zip.start_file(name, packed).map_err(|e| fail(&e))?;
+                zip.write_all(&serde_json::to_vec(&session).map_err(|e| fail(&e))?).map_err(|e| fail(&e))?;
+                continue;
+            }
             zip.start_file(name, if small { packed } else { stored }.large_file(true)).map_err(|e| fail(&e))?;
             io::copy(&mut file, &mut zip).map_err(|e| fail(&e))?;
         }
@@ -213,6 +229,70 @@ pub fn restore(plan: &Restore) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- copies automatiques
+
+/// Copiés chaque jour : jamais l'historique ni les onglets, pour qu'effacer reste effacer.
+const COPIED: [&str; 3] = ["reglages.json", "favoris.json", "productivite.json"];
+const MAX_COPIES: usize = 7;
+
+/// Copies gardées dans `dir`, de la plus récente à la plus ancienne : moment, et nombre de favoris.
+pub fn copies(dir: &Path) -> Vec<(u64, usize)> {
+    let names = fs::read_dir(dir.join("copies")).into_iter().flatten().flatten();
+    let mut list: Vec<u64> = names.filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+    list.sort_unstable_by(|a, b| b.cmp(a));
+    let marks = |when: u64| {
+        let data = fs::read(dir.join(format!("copies/{when}/favoris.json"))).unwrap_or_default();
+        serde_json::from_slice::<Vec<Link>>(&data).map_or(0, |l| l.len())
+    };
+    list.into_iter().map(|when| (when, marks(when))).collect()
+}
+
+/// Copie les données légères, au plus une fois par jour sauf si `now` est imposé.
+pub fn copy_day(dir: &Path, now: u64, always: bool) -> io::Result<()> {
+    let list = copies(dir);
+    if !always && list.first().is_some_and(|(last, _)| now < last + 20 * 3600) {
+        return Ok(());
+    }
+    // Un fichier abîmé ne doit pas chasser une bonne copie.
+    let good = |name: &&str| {
+        fs::read(dir.join(name)).is_ok_and(|data| serde_json::from_slice::<serde_json::Value>(&data).is_ok())
+    };
+    let names: Vec<&str> = COPIED.iter().copied().filter(|n| good(n)).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let to = dir.join(format!("copies/{now}"));
+    fs::create_dir_all(&to)?;
+    for name in names {
+        fs::copy(dir.join(name), to.join(name))?;
+    }
+    for (old, _) in copies(dir).iter().skip(MAX_COPIES) {
+        fs::remove_dir_all(dir.join(format!("copies/{old}")))?;
+    }
+    Ok(())
+}
+
+/// Remet une copie en place, après avoir copié l'état actuel : le retour est lui-même réversible.
+pub fn copy_back(dir: &Path, when: u64, now: u64) -> Result<(), String> {
+    let from = dir.join(format!("copies/{when}"));
+    let mut files = Vec::new();
+    for name in COPIED {
+        match fs::read(from.join(name)) {
+            Ok(data) => files.push((name, data)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{name} : {error}")),
+        }
+    }
+    if files.is_empty() {
+        return Err("Cette copie est introuvable.".into());
+    }
+    copy_day(dir, now, true).map_err(|e| format!("Copie de l’état actuel impossible : {e}"))?;
+    for (name, data) in files {
+        write_bytes(&dir.join(name), &data).map_err(|e| format!("{name} : {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +333,36 @@ mod tests {
         assert_eq!(found.notes.len(), 1);
         assert!(check(&path).err().unwrap().contains("pas une sauvegarde"));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn copies_are_daily_bounded_and_reversible() {
+        let dir = std::env::temp_dir().join(format!("ferrox-copies-{}", std::process::id()));
+        _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let marks = |n: usize| {
+            let list = vec![Link { url: "https://a.fr/".into(), ..Link::default() }; n];
+            fs::write(dir.join("favoris.json"), serde_json::to_vec(&list).unwrap()).unwrap();
+        };
+        fs::write(dir.join("historique.json"), "{}").unwrap();
+        marks(1);
+        copy_day(&dir, 100_000, false).unwrap();
+        copy_day(&dir, 100_100, false).unwrap();
+        assert_eq!(copies(&dir), [(100_000, 1)]);
+        assert!(!dir.join("copies/100000/historique.json").exists());
+        marks(3);
+        copy_back(&dir, 100_000, 100_200).unwrap();
+        assert_eq!(copies(&dir), [(100_200, 3), (100_000, 1)]);
+        assert_eq!(serde_json::from_slice::<Vec<Link>>(&fs::read(dir.join("favoris.json")).unwrap()).unwrap().len(), 1);
+        for day in 2..12 {
+            copy_day(&dir, day * 100_000, false).unwrap();
+        }
+        assert_eq!(copies(&dir).len(), MAX_COPIES);
+        fs::write(dir.join("favoris.json"), "{oups").unwrap();
+        copy_day(&dir, 9_000_000, false).unwrap();
+        assert_eq!(copies(&dir)[0].0, 1_100_000);
+        assert!(copy_back(&dir, 5, 9_000_001).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

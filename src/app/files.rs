@@ -213,6 +213,19 @@ impl App {
                     });
                 }
             }
+            "copie-retour" => {
+                let when = u64::from(msg.id);
+                self.save();
+                _ = self.store.flush();
+                self.frozen = true;
+                background(move || archive::copy_back(data_dir(), when, now()), |app, done| match done {
+                    Ok(()) => app.relaunch(),
+                    Err(error) => {
+                        app.frozen = false;
+                        app.update_settings(&[("retour-sauvegarde", view::esc(&error))]);
+                    }
+                });
+            }
             "restaurer-non" => {
                 self.restore = None;
                 self.update_settings(&[("retour-sauvegarde", String::new())]);

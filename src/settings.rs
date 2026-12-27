@@ -26,6 +26,8 @@ pub struct Facts {
     pub engine: String,
     pub engine_warning: String,
     pub engine_said: String,
+    /// Copies automatiques : moment et nombre de favoris.
+    pub copies: Vec<(u64, usize)>,
     pub blocked: u32,
     /// Action dont on attend le nouveau raccourci.
     pub capture: String,
@@ -719,6 +721,24 @@ fn google_card() -> String {
     )
 }
 
+fn copies_card(facts: &Facts) -> String {
+    let mut rows = String::new();
+    for (when, marks) in &facts.copies {
+        _ = write!(
+            rows,
+            r#"<div class="element"><span class="lien"><time data-t="{when}"></time><span class="adresse">{marks} favoris</span></span><button class="btn" data-a="copie-retour" data-id="{when}" data-sur="Remplacer et redémarrer">Reprendre</button></div>"#
+        );
+    }
+    if rows.is_empty() {
+        rows = "<p>La première copie se fait au prochain démarrage.</p>".into();
+    }
+    card(
+        "Copies automatiques",
+        "Réglages, favoris et tâches, chaque jour, sept copies au plus. L’état actuel est copié avant tout retour.",
+        &format!(r#"<div class="liste copies">{rows}</div>"#),
+    )
+}
+
 fn backup_card() -> String {
     let rows = [
         setting(
@@ -973,7 +993,7 @@ pub fn settings(store: &Store, facts: &Facts) -> String {
         section("confidentialite", "Confidentialité", "bouclier", privacy_section(config, facts)),
         section("extensions", "Extensions", "puzzle", extensions_section(config, facts)),
         section("raccourcis", "Raccourcis", "clavier", keys_section(config, facts)),
-        section("sauvegarde", "Sauvegarde", "copie", backup_card()),
+        section("sauvegarde", "Sauvegarde", "copie", backup_card() + &copies_card(facts)),
         section("avance", "Avancé", "code", advanced_section(config)),
         section("apropos", "À propos", "info", about_section(facts)),
     ]);

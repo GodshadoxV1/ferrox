@@ -8,7 +8,7 @@ pub use files::Offer;
 pub use home::closed_now;
 
 use crate::{
-    archive::Restore,
+    archive::{self, Restore},
     downloads::Download,
     engine, ext,
     focus::Phase,
@@ -178,6 +178,11 @@ pub fn start() {
     let store = Store::load(data_dir());
     CONFIG.write().expect("réglages").clone_from(&store.config);
     _ = LOADED.set(ext::enabled(&store.config.extensions));
+    thread::spawn(|| {
+        if let Err(error) = archive::copy_day(data_dir(), now(), false) {
+            eprintln!("Copie du jour impossible : {error}");
+        }
+    });
     *START.lock().unwrap_or_else(PoisonError::into_inner) = Some(store);
 }
 
@@ -1335,6 +1340,7 @@ impl App {
             engine: engine::version(),
             engine_warning: engine::warning(now()).unwrap_or_default(),
             engine_said: self.engine_said.clone(),
+            copies: archive::copies(data_dir()),
             blocked: shield::BLOCKED.load(Relaxed),
             capture: self.capture.clone(),
             editing: self.editing.clone(),
