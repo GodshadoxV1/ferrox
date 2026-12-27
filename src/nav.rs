@@ -1,6 +1,10 @@
 //! Barre d'adresse : distinguer adresse et recherche, proposer des suggestions.
 
-use crate::store::{Config, Engine, Store, now};
+use crate::{
+    palette,
+    store::{Config, Engine, Store, now},
+    view::TabInfo,
+};
 
 /// Moteurs fournis : identifiant, nom, mot-clé, adresse.
 const ENGINES: [(&str, &str, &str, &str); 9] = [
@@ -51,49 +55,8 @@ pub fn search(config: &Config, text: &str) -> String {
     search_with(&engine(config), text)
 }
 
-/// Commandes de la barre d'adresse, tapées après « > ».
-pub const COMMANDS: [(&str, &str); 26] = [
-    ("nouveau", "Nouvel onglet"),
-    ("prive", "Nouvel onglet privé"),
-    ("rouvrir", "Rouvrir l’onglet fermé"),
-    ("dupliquer", "Dupliquer l’onglet"),
-    ("epingler", "Épingler ou détacher l’onglet"),
-    ("muet", "Couper ou rendre le son de l’onglet"),
-    ("fermer-autres", "Fermer les autres onglets"),
-    ("page:history", "Historique"),
-    ("page:bookmarks", "Favoris"),
-    ("page:downloads", "Téléchargements"),
-    ("page:passwords", "Mots de passe"),
-    ("page:settings", "Réglages"),
-    ("page:welcome", "Assistant de démarrage"),
-    ("favori", "Ajouter ou retirer des favoris"),
-    ("bande-trouver", "Rechercher dans la page"),
-    ("imprimer", "Imprimer"),
-    ("source", "Code source de la page"),
-    ("outils-dev", "Outils de développement"),
-    ("onglets-cote", "Onglets en haut ou sur le côté"),
-    ("clair-sombre", "Passer du clair au sombre"),
-    ("fond-suivant", "Fond d’écran suivant"),
-    ("ambiance", "Lire ou arrêter l’ambiance sonore"),
-    ("travail", "Commencer une séance de travail"),
-    ("plein-ecran", "Plein écran"),
-    ("relancer", "Redémarrer Ferrox"),
-    ("quitter", "Quitter Ferrox"),
-];
-
-/// Commandes dont le nom contient tous les mots tapés.
-fn commands(typed: &str) -> Vec<Suggestion> {
-    let words: Vec<String> = typed.split_whitespace().map(plain).collect();
-    COMMANDS
-        .iter()
-        .filter(|(id, name)| words.iter().all(|w| plain(name).contains(w) || id.contains(w.as_str())))
-        .take(ROWS)
-        .map(|(id, name)| Suggestion { kind: "commande", title: (*name).into(), url: (*id).into() })
-        .collect()
-}
-
 /// Minuscules sans accents, pour comparer.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let bare = |c: char| match c {
         'à' | 'â' => 'a',
         'é' | 'è' | 'ê' => 'e',
@@ -167,34 +130,44 @@ pub fn host(url: &str) -> &str {
     short(url).split(['/', '?', '#']).next().unwrap_or_default()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Suggestion {
     pub kind: &'static str,
     pub title: String,
+    /// Adresse à ouvrir ; simple précision si `act` est rempli.
     pub url: String,
+    /// Action à faire au lieu d'ouvrir une adresse : `action` ou `action=valeur`.
+    pub act: String,
 }
 
 const ROWS: usize = 8;
 
-pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
+/// `open` : onglets de la fenêtre, sans celui affiché. `spaces` : espaces de travail.
+pub fn suggest(store: &Store, input: &str, open: &[TabInfo], spaces: &[(u32, String)]) -> Vec<Suggestion> {
     let typed = input.trim();
     if typed.is_empty() {
         return Vec::new();
     }
     if let Some(command) = typed.strip_prefix('>') {
-        return commands(command);
+        return palette::find(store, open, spaces, command);
+    }
+    if let Some(wanted) = typed.strip_prefix('@') {
+        let mut list = palette::tabs(open, wanted);
+        list.truncate(ROWS);
+        return list;
     }
     if let Some((engine, text)) = by_key(&store.config, typed) {
         let title = format!("{text} — {}", engine.name);
-        return vec![Suggestion { kind: "search", title, url: search_with(engine, text) }];
+        return vec![Suggestion { kind: "search", title, url: search_with(engine, text), ..Suggestion::default() }];
     }
     let search = Suggestion {
         kind: "search",
         title: format!("{typed} — {}", engine(&store.config).name),
         url: search(&store.config, typed),
+        ..Suggestion::default()
     };
     let first = match as_url(typed) {
-        Some(url) => vec![Suggestion { kind: "url", title: typed.into(), url }, search],
+        Some(url) => vec![Suggestion { kind: "url", title: typed.into(), url, ..Suggestion::default() }, search],
         None => vec![search],
     };
 
@@ -226,14 +199,20 @@ pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
     let mut hits: Vec<_> = marks.chain(visits).collect();
     hits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(b.2)));
 
+    // Un onglet déjà ouvert vaut mieux qu'une seconde copie de la page.
     let mut out = first;
+    if typed.chars().count() > 1 {
+        out.extend(palette::tabs(open, typed).into_iter().take(2));
+    }
+    let shown: Vec<&str> = open.iter().map(|t| t.url.as_str()).collect();
     for (_, kind, url, title) in hits {
         if out.len() == ROWS {
             break;
         }
-        if out.iter().all(|s| s.url != url) {
+        let twice = shown.contains(&url) && out.iter().any(|s| s.kind == "tab" && s.url == short(url));
+        if !twice && out.iter().all(|s| s.url != url) {
             let title = if title.is_empty() { short(url) } else { title };
-            out.push(Suggestion { kind, title: title.into(), url: url.into() });
+            out.push(Suggestion { kind, title: title.into(), url: url.into(), ..Suggestion::default() });
         }
     }
     out
@@ -246,7 +225,7 @@ pub fn suggest_url(config: &Config, input: &str) -> Option<String> {
     let wanted = config.web_suggest
         && engine.id == "google"
         && host(&engine.url) == "google.com"
-        && !typed.starts_with('>')
+        && !typed.starts_with(['>', '@'])
         && by_key(config, input).is_none();
     (wanted && !typed.is_empty() && typed.len() <= 200 && !typed.contains("://") && as_url(typed).is_none())
         .then(|| format!("https://www.google.com/complete/search?client=chrome&hl=fr&q={}", encode(typed)))
@@ -267,7 +246,7 @@ pub fn add_web(config: &Config, items: &mut Vec<Suggestion>, typed: &str, web: V
     }
     let typed = typed.trim().to_lowercase();
     for text in web.into_iter().filter(|t| t.to_lowercase() != typed).take(ROWS - items.len()) {
-        items.push(Suggestion { kind: "web", url: search(config, &text), title: text });
+        items.push(Suggestion { kind: "web", url: search(config, &text), title: text, ..Suggestion::default() });
     }
 }
 
@@ -319,12 +298,11 @@ mod tests {
     #[test]
     fn commands_are_found_without_accents() {
         let store = Store::load(Path::new("/inexistant"));
-        let list = suggest(&store, "> reglages");
-        assert_eq!((list.len(), list[0].kind, list[0].url.as_str()), (1, "commande", "page:settings"));
-        assert_eq!(suggest(&store, ">").len(), ROWS);
+        let list = suggest(&store, "> reglages", &[], &[]);
+        assert_eq!((list[0].kind, list[0].act.as_str()), ("commande", "page:settings"));
         assert_eq!(suggest_url(&store.config, ">impr"), None);
         assert_eq!(suggest_url(&store.config, "b secret"), None);
-        assert_eq!(suggest(&store, "w rust")[0].title, "rust — Wikipédia");
+        assert_eq!(suggest(&store, "w rust", &[], &[])[0].title, "rust — Wikipédia");
     }
 
     #[test]
@@ -335,8 +313,8 @@ mod tests {
             assert_eq!(suggest_url(&config, kept_here), None, "{kept_here}");
         }
         let web = parse_suggest(r#"["mé",["Mé","météo","http://a.fr","mémoire"],[],{}]"#.as_bytes());
-        let page = |url: &str| Suggestion { kind: "history", title: String::new(), url: url.into() };
-        let mut items = vec![Suggestion { kind: "search", title: String::new(), url: String::new() }];
+        let page = |url: &str| Suggestion { kind: "history", url: url.into(), ..Suggestion::default() };
+        let mut items = vec![Suggestion { kind: "search", ..Suggestion::default() }];
         items.extend(["a", "b", "c", "d"].map(page));
         add_web(&config, &mut items, "mé ", web);
         assert_eq!(
@@ -357,11 +335,16 @@ mod tests {
         }
         store.visit("https://blog.fr/github-astuces");
         store.toggle_bookmark("https://github.com/", "GitHub");
-        let list = suggest(&store, "github");
+        let list = suggest(&store, "github", &[], &[]);
         assert_eq!(list[0].kind, "search");
         assert_eq!((list[1].kind, list[1].url.as_str()), ("star", "https://github.com/"));
         assert_eq!(list.len(), 3);
-        assert_eq!(suggest(&store, "github.com")[0].kind, "url");
-        assert!(suggest(&store, "  ").is_empty());
+        assert_eq!(suggest(&store, "github.com", &[], &[])[0].kind, "url");
+        assert!(suggest(&store, "  ", &[], &[]).is_empty());
+        let open = [TabInfo { id: 4, url: "https://github.com/".into(), title: "GitHub".into(), ..Default::default() }];
+        let list = suggest(&store, "github", &open, &[]);
+        assert_eq!((list[1].kind, list[1].act.as_str(), list.len()), ("tab", "onglet=4", 3));
+        assert_eq!(suggest(&store, "@git", &open, &[]).len(), 1);
+        assert_eq!(suggest_url(&store.config, "@git"), None);
     }
 }

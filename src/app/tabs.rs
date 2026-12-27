@@ -58,6 +58,7 @@ impl App {
                 t.info.pinned = !t.info.pinned;
                 t.info.group = 0;
             }),
+            "onglet-bref" => self.change_tab(id, |t| t.info.brief = !t.info.brief),
             "onglet-double" => self.duplicate(id),
             "onglet-muet" => self.change_tab(id, |t| {
                 t.info.muted = !t.info.muted;
@@ -221,7 +222,7 @@ impl App {
         others.into_iter().for_each(|id| self.close(id));
     }
 
-    fn go_to_space(&mut self, id: u32) {
+    pub(super) fn go_to_space(&mut self, id: u32) {
         self.space = id;
         let last = self.visible().max_by_key(|t| t.used).map(|t| t.info.id);
         match last {
@@ -231,13 +232,14 @@ impl App {
     }
 
     pub(super) fn saved_tabs(&self) -> Vec<SavedTab> {
-        let kept = self.tabs.iter().filter(|t| !t.info.private && !t.info.url.is_empty());
+        let kept = self.tabs.iter().filter(|t| t.kept());
         kept.map(|t| SavedTab {
             url: t.info.url.clone(),
             title: t.info.title.clone(),
             pinned: t.info.pinned,
             group: t.info.group,
             space: t.info.space,
+            seen: t.seen,
         })
         .collect()
     }

@@ -94,6 +94,8 @@ pub fn icon(name: &str) -> String {
         }
         "muet" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6.500l3 3M14 6.500l-3 3",
         "son" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M12.500 4a5.500 5.500 0 0 1 0 8",
+        "tab" => "M2.500 4.500h11v8h-11zM2.500 7h11M7 4.500V7",
+        "sablier" => "M4.500 2.500h7M4.500 13.500h7M5.500 2.500c0 3 5 3.500 5 5.500s-5 2.500-5 5.500M10.500 2.500c0 3-5 3.500-5 5.500s5 2.500 5 5.500",
         "commande" => "m4 4.500 3.500 3.500L4 11.500M8.500 12h4",
         "soleil" => {
             "M8 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6M8 1.500v1M8 13.500v1M1.500 8h1M13.500 8h1M3.400 3.400l.7.7M11.900 11.900l.7.7M3.400 12.600l.7-.7M11.900 4.100l.7-.7"
@@ -264,6 +266,8 @@ pub struct TabInfo {
     pub asleep: bool,
     pub pinned: bool,
     pub muted: bool,
+    /// Temporaire : fermé après une demi-heure sans y revenir, jamais restauré.
+    pub brief: bool,
     /// Groupe d'onglets, 0 pour aucun.
     pub group: u32,
     pub space: u32,
@@ -300,7 +304,7 @@ fn tab(t: &TabInfo, active: u32, color: &str) -> String {
     };
     let mut class = String::new();
     for (on, name) in
-        [(t.id == active, " actif"), (t.asleep, " dort"), (t.pinned, " epingle"), (!color.is_empty(), " groupe-de")]
+        [(t.id == active, " actif"), (t.asleep, " dort"), (t.brief, " bref"), (t.pinned, " epingle"), (!color.is_empty(), " groupe-de")]
     {
         if on {
             class += name;
@@ -575,7 +579,11 @@ pub fn engine_band(text: &str) -> String {
 pub fn suggestions(items: &[Suggestion], selected: Option<usize>) -> String {
     items.iter().enumerate().fold(String::new(), |mut out, (n, s)| {
         let class = if selected == Some(n) { "ligne actif" } else { "ligne" };
-        let address = if ["search", "url", "web", "commande"].contains(&s.kind) { String::new() } else { esc(nav::short(&s.url)) };
+        let address = match s.kind {
+            _ if !s.act.is_empty() => esc(&s.url),
+            "search" | "url" | "web" => String::new(),
+            _ => esc(nav::short(&s.url)),
+        };
         _ = write!(
             out,
             r#"<button id="s{n}" class="{class}" data-a="suggestion" data-v="{n}">{}<span class="titre coupe">{}</span><span class="adresse coupe">{address}</span></button>"#,
@@ -671,6 +679,10 @@ pub fn tab_menu(t: &TabInfo, groups: &[Group], spaces: &[Space]) -> Menu {
         "",
     );
     menu.row("onglet-veille", "lune", "Mettre en veille", &id, "");
+    if !t.private {
+        let label = if t.brief { "Garder cet onglet" } else { "Rendre temporaire" };
+        menu.row("onglet-bref", "sablier", label, &id, "");
+    }
     menu.sep();
     let mut to = |action: &str, image: &str, label: &str, target: u32| {
         menu.row(action, image, label, &format!(r#"{id} data-v="{target}""#), "");
@@ -734,7 +746,7 @@ pub fn login_menu(list: &[Login]) -> String {
     menu.html
 }
 
-fn space_names(spaces: &[Space]) -> impl Iterator<Item = (u32, &str)> {
+pub fn space_names(spaces: &[Space]) -> impl Iterator<Item = (u32, &str)> {
     std::iter::once((0, "Principal")).chain(spaces.iter().map(|s| (s.id, s.name.as_str())))
 }
 
@@ -947,7 +959,9 @@ mod tests {
             space_menu(&[space], 1).html,
             login_menu(&[login]),
             bookmarks_bar(&store.config, &store.bookmarks),
-            suggestions(&nav::suggest(&store, EVIL), None),
+            suggestions(&nav::suggest(&store, EVIL, from_ref(&tab), &[(1, EVIL.into())]), None),
+            suggestions(&nav::suggest(&store, &format!("> {}", &EVIL[1..4]), from_ref(&tab), &[(1, EVIL.into())]), None),
+            engine_band(EVIL),
             permission_band(EVIL, EVIL),
             auth_band(EVIL),
             crate::widgets::page(&store, &Default::default(), false),

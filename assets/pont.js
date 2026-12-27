@@ -98,7 +98,7 @@
 
   window.F = {
     patch, send,
-    section: (name) => { section = name; query = ""; sort(); },
+    section: (name, text = "") => { section = name || section; query = text; if (settings && $("filtre")) $("filtre").value = text; sort(); },
     vider: (id) => { if ($(id)) $(id).value = ""; },
     css: (text, classes) => { $("theme").textContent = text; document.documentElement.className = classes; },
     url: (text, force) => {

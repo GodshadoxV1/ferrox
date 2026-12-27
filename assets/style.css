@@ -388,3 +388,4 @@ option { background: var(--barre); color: var(--texte); }
 .calme .toast { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 p.alerte { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--champ); border-radius: var(--rayon); }
+.onglet.bref .titre { font-style: italic; opacity: .8; }

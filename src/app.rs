@@ -296,6 +296,8 @@ struct Tab {
     view: Option<BrowserView>,
     browser: Option<Browser>,
     used: Instant,
+    /// Dernière fois à l'écran, gardée d'une fois sur l'autre.
+    seen: u64,
     capture: bool,
     error: Option<(String, String)>,
     /// La page d'erreur a remplacé la page en échec.
@@ -314,6 +316,7 @@ impl Tab {
             view: None,
             browser: None,
             used: Instant::now(),
+            seen: now(),
             capture: false,
             error: None,
             error_shown: false,
@@ -321,6 +324,11 @@ impl Tab {
             shut: None,
             plain: None,
         }
+    }
+
+    /// Fait partie de la session enregistrée.
+    fn kept(&self) -> bool {
+        !self.info.private && !self.info.brief && !self.info.url.is_empty()
     }
 
     fn page(&self) -> Option<&str> {
@@ -431,6 +439,8 @@ pub(crate) struct App {
     frozen: bool,
     /// Profils d'autres navigateurs, cherchés hors du fil d'interface.
     sources: Vec<import::Source>,
+    /// Rubrique ou recherche à montrer dès que les réglages sont prêts.
+    goal: Option<String>,
     toast: String,
     toasts: u32,
     /// Genre de fichiers et recherche de la page des téléchargements.
@@ -497,6 +507,7 @@ impl App {
             restore: None,
             frozen: false,
             sources: Vec::new(),
+            goal: None,
             toast: String::new(),
             toasts: 0,
             dl_view: Default::default(),
@@ -720,6 +731,7 @@ impl App {
             }
             Ev::Tick => {
                 self.probe_idle();
+                self.close_brief();
                 self.turn_wall();
                 self.ask_weather();
                 later(Ev::Tick, 60_000);
@@ -824,6 +836,9 @@ impl App {
                 let mut tab = Tab::new(NEXT_ID.fetch_add(1, Relaxed), &saved.url);
                 tab.info.title.clone_from(&saved.title);
                 (tab.info.pinned, tab.info.group, tab.info.space) = (saved.pinned, saved.group, saved.space);
+                if saved.seen > 0 {
+                    tab.seen = saved.seen;
+                }
                 self.tabs.push(tab);
             }
             self.groups = session.groups;
@@ -994,7 +1009,7 @@ impl App {
             self.close_find();
         }
         if let Some(old) = self.current() {
-            old.used = Instant::now();
+            (old.used, old.seen) = (Instant::now(), now());
         }
         self.active = id;
         if let Some(space) = self.current().map(|t| t.info.space) {
@@ -1010,7 +1025,7 @@ impl App {
         }
         self.save_soon();
         let Some(tab) = self.current() else { return };
-        tab.used = Instant::now();
+        (tab.used, tab.seen) = (Instant::now(), now());
         let blank = tab.page() == Some("newtab");
         let view = tab.view.clone();
         self.show_url(true);
@@ -1147,6 +1162,14 @@ impl App {
                 host.execute_dev_tools_method(0, Some(&"Runtime.evaluate".into()), Some(&mut params));
             }
         }
+    }
+
+    /// Un onglet temporaire se ferme une demi-heure après qu'on l'a quitté.
+    fn close_brief(&mut self) {
+        let limit = now().saturating_sub(30 * 60);
+        let over = |t: &&Tab| t.info.brief && t.info.id != self.active && t.seen < limit && !t.capture;
+        let ids: Vec<u32> = self.tabs.iter().filter(over).map(|t| t.info.id).collect();
+        ids.into_iter().for_each(|id| self.close(id));
     }
 
     fn sleep(&mut self, id: u32) {
@@ -1632,6 +1655,19 @@ impl App {
                 self.tab_message(0, &Msg { a: a.into(), id: active, ..Msg::default() });
             }
             "fermer-autres" => self.close_others(active),
+            "fermer-inactifs" => self.close_many(&self.unused(), "inactif depuis un jour"),
+            "fermer-doubles" => self.close_many(&self.doubles(), "en double"),
+            "tout-dormir" => {
+                let awake = |t: &&Tab| t.info.id != active && !t.info.asleep && !t.capture && !t.info.private;
+                let ids: Vec<u32> = self.tabs.iter().filter(awake).map(|t| t.info.id).collect();
+                ids.iter().for_each(|id| self.sleep(*id));
+                self.say("lune", &format!("{} onglets mis en veille.", ids.len()), None);
+            }
+            "copier-adresse" => {
+                if let Some(url) = self.current().map(|t| t.info.url.clone()) {
+                    emit(Ev::Copy(url));
+                }
+            }
             "commande" => {
                 self.top.focus("url");
                 run(
@@ -1714,6 +1750,11 @@ impl App {
                         _ => {}
                     }
                     self.render_tab(from);
+                    if page == "settings"
+                        && let Some(script) = self.goal.take()
+                    {
+                        self.patch_script(from, &script);
+                    }
                     self.ask_weather();
                     if page == "newtab" && std::mem::take(&mut self.edit) {
                         self.patch_script(from, "F.edition(true)");
@@ -1816,8 +1857,12 @@ impl App {
             }
             "omni" | "chercher" => {
                 let private = self.current().is_none_or(|t| t.info.private);
+                let open: Vec<TabInfo> =
+                    self.tabs.iter().filter(|t| t.info.id != self.active).map(|t| t.info.clone()).collect();
+                let spaces: Vec<(u32, String)> =
+                    view::space_names(&self.spaces).map(|(id, name)| (id, name.to_owned())).collect();
                 self.omni = Omni {
-                    items: nav::suggest(&self.store, &msg.v),
+                    items: nav::suggest(&self.store, &msg.v, &open, &spaces),
                     _request: nav::suggest_url(&self.store.config, &msg.v).filter(|_| !private).and_then(|url| {
                         let typed = msg.v.clone();
                         net::get(&url, move |body| emit(Ev::Suggested(typed, nav::parse_suggest(&body))))
@@ -1842,7 +1887,7 @@ impl App {
                 let item = msg.v.parse().ok().and_then(|n: usize| self.omni.items.get(n)).cloned();
                 self.close_popup();
                 match item {
-                    Some(item) if item.kind == "commande" => self.command(&item.url),
+                    Some(item) if !item.act.is_empty() => self.command(&item.act),
                     Some(item) => self.go(from, &item.url),
                     None => {}
                 }
@@ -1911,6 +1956,12 @@ impl App {
                     })));
                 });
                 self.render_settings();
+            }
+            "rouvrir-lot" => {
+                self.close_popup();
+                for _ in 0..msg.id {
+                    self.act("rouvrir");
+                }
             }
             "ferme-rouvrir" => self.reopen(msg.id as usize),
             "fav-suppr" => {
@@ -2018,21 +2069,20 @@ impl App {
                 self.omni.selected = slot.checked_sub(1);
                 let shown = match self.omni.selected.map(|n| &self.omni.items[n]) {
                     Some(item) if item.kind == "web" => item.title.clone(),
-                    Some(item) if !["search", "commande"].contains(&item.kind) => item.url.clone(),
+                    Some(item) if item.kind != "search" && item.act.is_empty() => item.url.clone(),
                     _ => self.omni.typed.clone(),
                 };
                 run(self.top.browser.as_ref(), &format!("F.url({},true)", json(&shown)));
             }
             "entree" | "alt-entree" | "maj-entree" => {
-                let command = value.trim_start().starts_with('>');
+                let command = value.trim_start().starts_with(['>', '@']);
                 let picked = self.omni.selected.or(command.then_some(0));
                 let chosen = picked.and_then(|n| self.omni.items.get(n)).cloned();
                 self.close_popup();
-                if command {
-                    return match chosen {
-                        Some(item) => self.command(&item.url),
-                        None => self.show_url(true),
-                    };
+                match &chosen {
+                    Some(item) if !item.act.is_empty() => return self.command(&item.act),
+                    None if command => return self.show_url(true),
+                    _ => {}
                 }
                 let url = chosen.map_or_else(|| nav::resolve(&self.store.config, value), |s| s.url);
                 if value.trim().is_empty() {
@@ -2052,11 +2102,70 @@ impl App {
         }
     }
 
-    /// Commande tapée après « > » : la barre reprend l'adresse de la page.
+    /// Commande choisie dans la liste : `action` ou `action=valeur`. La barre reprend l'adresse de la page.
     fn command(&mut self, action: &str) {
         self.show_url(true);
         self.focus_page_view();
-        self.act(action);
+        let Some((what, value)) = action.split_once('=') else {
+            // « moteur-verifier » et ses pareilles sont des messages, pas des raccourcis.
+            if action == "moteur-verifier" {
+                self.open_settings("apropos", "");
+                return self.message(-1, Msg { a: action.into(), ..Msg::default() });
+            }
+            return self.act(action);
+        };
+        let number = value.parse().unwrap_or(0);
+        match what {
+            "onglet" => self.activate(number),
+            "ferme" => self.reopen(number as usize),
+            "espace" => self.go_to_space(number),
+            "rubrique" => self.open_settings(value, ""),
+            "reglage" => self.open_settings("", value),
+            _ => self.message(-1, Msg { a: what.into(), v: value.into(), id: number, ..Msg::default() }),
+        }
+    }
+
+    /// Ouvre les réglages sur une rubrique, ou sur une recherche.
+    fn open_settings(&mut self, section: &str, search: &str) {
+        let script = format!("F.section({},{})", json(&section), json(&search));
+        self.page("settings");
+        if let Some(tab) = self.current() {
+            run_in_tab(tab, &format!("window.{script}"));
+        }
+        self.goal = Some(script); // si la page se charge encore, elle le lira une fois prête
+    }
+
+    /// Ferme des onglets d'un coup, et propose de revenir en arrière.
+    fn close_many(&mut self, ids: &[u32], what: &str) {
+        ids.iter().for_each(|id| self.close(*id));
+        match ids.len() {
+            0 => self.say("tab", &format!("Aucun onglet {what}."), None),
+            n => {
+                let extra = format!(r#"data-id="{n}""#);
+                self.say("tab", &format!("{n} onglets fermés."), Some(("rouvrir-lot", &extra, "Annuler")));
+            }
+        }
+    }
+
+    /// Onglets que personne n'a regardés depuis un jour. Un onglet que la veille épargne fait quelque chose.
+    fn unused(&self) -> Vec<u32> {
+        let limit = now().saturating_sub(86_400);
+        let sleeps = self.store.config.sleep_minutes > 0;
+        self.tabs
+            .iter()
+            .filter(|t| t.info.id != self.active && !t.info.pinned && !t.capture && t.seen < limit)
+            .filter(|t| t.info.asleep || !sleeps)
+            .map(|t| t.info.id)
+            .collect()
+    }
+
+    /// Onglets qui montrent la même page qu'un autre ; le plus récemment vu reste.
+    fn doubles(&self) -> Vec<u32> {
+        let mut order: Vec<&Tab> = self.tabs.iter().filter(|t| !t.info.private).collect();
+        order.sort_by_key(|t| (t.info.id != self.active, !t.info.pinned, std::cmp::Reverse(t.used)));
+        let mut known = HashSet::new();
+        let twice = order.into_iter().filter(|t| !known.insert(t.info.url.as_str()));
+        twice.filter(|t| t.info.id != self.active && !t.info.pinned).map(|t| t.info.id).collect()
     }
 
     fn patch_script(&self, id: u32, script: &str) {
@@ -2233,7 +2342,7 @@ impl App {
         if self.leaving || self.frozen {
             return; // la session a été figée avant la fermeture des onglets
         }
-        let kept = self.tabs.iter().filter(|t| !t.info.private && !t.info.url.is_empty());
+        let kept = self.tabs.iter().filter(|t| t.kept());
         let session = &mut self.store.session;
         session.active = kept.into_iter().position(|t| t.info.id == self.active).unwrap_or(0);
         (session.groups, session.spaces, session.space) = (self.groups.clone(), self.spaces.clone(), self.space);

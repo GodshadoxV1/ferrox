@@ -17,6 +17,7 @@ mod meteo;
 mod modules;
 mod nav;
 mod net;
+mod palette;
 mod prism;
 mod scheme;
 mod settings;

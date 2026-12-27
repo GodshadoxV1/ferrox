@@ -547,6 +547,8 @@ pub struct SavedTab {
     pub pinned: bool,
     pub group: u32,
     pub space: u32,
+    /// Dernière fois à l'écran.
+    pub seen: u64,
 }
 
 /// Groupe d'onglets.

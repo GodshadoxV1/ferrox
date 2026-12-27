@@ -978,25 +978,44 @@ fn sections(list: Vec<Section>) -> (String, String) {
     })
 }
 
+/// Rubriques des réglages : identifiant, nom, icône.
+pub const SECTIONS: [(&str, &str, &str); 14] = [
+    ("apparence", "Apparence", "drop"),
+    ("interface", "Interface", "max"),
+    ("fonds", "Fonds d’écran", "image"),
+    ("widgets", "Widgets", "module"),
+    ("moteurs", "Recherche", "search"),
+    ("navigation", "Navigation", "url"),
+    ("telechargements", "Téléchargements", "down"),
+    ("importer", "Import et Google", "archive"),
+    ("confidentialite", "Confidentialité", "bouclier"),
+    ("extensions", "Extensions", "puzzle"),
+    ("raccourcis", "Raccourcis", "clavier"),
+    ("sauvegarde", "Sauvegarde", "copie"),
+    ("avance", "Avancé", "code"),
+    ("apropos", "À propos", "info"),
+];
+
 pub fn settings(store: &Store, facts: &Facts) -> String {
     let config = &store.config;
-    let section = |id, name, icon, html| Section { id, name, icon, html };
-    let (menu, body) = sections(vec![
-        section("apparence", "Apparence", "drop", style_section(config)),
-        section("interface", "Interface", "max", interface_section(config)),
-        section("fonds", "Fonds d’écran", "image", wallpaper_section(config)),
-        section("widgets", "Widgets", "module", widgets_section(config) + &focus_card(config)),
-        section("moteurs", "Recherche", "search", engines_section(config, facts)),
-        section("navigation", "Navigation", "url", browsing_section(config)),
-        section("telechargements", "Téléchargements", "down", downloads_section(config, facts)),
-        section("importer", "Import et Google", "archive", import_card(facts) + &google_card()),
-        section("confidentialite", "Confidentialité", "bouclier", privacy_section(config, facts)),
-        section("extensions", "Extensions", "puzzle", extensions_section(config, facts)),
-        section("raccourcis", "Raccourcis", "clavier", keys_section(config, facts)),
-        section("sauvegarde", "Sauvegarde", "copie", backup_card() + &copies_card(facts)),
-        section("avance", "Avancé", "code", advanced_section(config)),
-        section("apropos", "À propos", "info", about_section(facts)),
-    ]);
+    let contents = [
+        style_section(config),
+        interface_section(config),
+        wallpaper_section(config),
+        widgets_section(config) + &focus_card(config),
+        engines_section(config, facts),
+        browsing_section(config),
+        downloads_section(config, facts),
+        import_card(facts) + &google_card(),
+        privacy_section(config, facts),
+        extensions_section(config, facts),
+        keys_section(config, facts),
+        backup_card() + &copies_card(facts),
+        advanced_section(config),
+        about_section(facts),
+    ];
+    let list = SECTIONS.iter().zip(contents).map(|((id, name, icon), html)| Section { id, name, icon, html });
+    let (menu, body) = sections(list.collect());
     format!(
         r#"{}<div class="volets"><aside><input id="filtre" type="search" class="champ" placeholder="Chercher un réglage" aria-label="Chercher un réglage" autocomplete="off">{menu}</aside><div class="rubriques">{body}<p id="rien" hidden>Aucun réglage ne correspond.</p></div></div>"#,
         page_head("settings")

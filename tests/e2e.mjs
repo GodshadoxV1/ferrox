@@ -106,8 +106,31 @@ await check("propose des suggestions tirées de l’historique", async () => {
   await type(TOP, "#url", "accueil");
   await until("suggestion", () => js("ferrox://pop", `/Accueil test/.test(document.body.textContent)`));
   await press(TOP, "#url", "ArrowDown"); await press(TOP, "#url", "ArrowDown");
-  await until("sélection", () => top(`document.querySelector("#url").value === ${JSON.stringify(base + "/")}`));
+  // La page est ouverte dans l'autre onglet : c'est lui qui est proposé, pas une seconde copie.
+  await until("sélection", () => js("ferrox://pop", `document.querySelector(".ligne.actif .titre").textContent === "Accueil test"`));
   await press(TOP, "#url", "Escape");
+});
+await check("palette : onglet ouvert, thème, réglage précis, doublons", async () => {
+  const run = async (text, wanted) => {
+    await type(TOP, "#url", text);
+    await until(text, () => js("ferrox://pop", `document.querySelector("#s0 .titre")?.textContent === ${JSON.stringify(wanted)}`));
+    await press(TOP, "#url", "Enter");
+  };
+  const active = () => top(`document.querySelector(".actif .titre").textContent`);
+  await run("@accueil", "Accueil test");
+  await until("onglet", async () => (await active()) === "Accueil test");
+  await run("> theme papier", "Papier");
+  await until("thème", () => top(`getComputedStyle(document.documentElement).getPropertyValue("--barre") === "#f4f1ea"`));
+  await run("> theme ferrox", "Ferrox");
+  await run("> dupliquer", "Dupliquer l’onglet");
+  await until("double", async () => (await tabs()).filter((t) => t === "Accueil test").length === 2);
+  await run("> en double", "Fermer les onglets en double");
+  await until("fermé", async () => (await tabs()).filter((t) => t === "Accueil test").length === 1);
+  await run("> confidentialite", "Confidentialité");
+  await until("rubrique", () => js(SET, `!document.querySelector('[data-nom="confidentialite"]').hidden`));
+  await act("fermer-actif");
+  await until("fini", async () => (await tabs()).length === 2);
+  if ((await active()) !== EVIL) await run("@deux", EVIL);
 });
 await check("recherche dans la page", async () => {
   await act("bande-trouver");
