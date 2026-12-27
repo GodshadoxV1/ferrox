@@ -623,6 +623,19 @@ await check("un site ne peut ni lire ni piloter l’interface", async () => {
   assert.ok((await targets()).some((t) => t.url === base + "/form"), "le site a pu ouvrir une page interne");
   assert.notEqual(await top(`getComputedStyle(document.documentElement).getPropertyValue("--barre")`), "#2e3440");
 });
+await check("accessibilité : chaque contrôle a un nom, et le nom d’un réglage le commande", async () => {
+  for (const page of ["settings", "downloads", "tableau", "passwords"]) {
+    const url = "ferrox://" + page;
+    await act("page:" + page);
+    await until(page, () => js(url, `!!document.querySelector("#contenu *")`));
+    const bad = JSON.parse(await js(url, `JSON.stringify([...document.querySelectorAll("button, a, input:not([type=hidden]), select, textarea")]
+      .filter((e) => !(e.getAttribute("aria-label") || e.title || e.textContent || e.placeholder || (e.labels?.[0]?.control === e && e.labels[0].textContent) || "").trim())
+      .concat([...document.querySelectorAll("label.reglage")].filter((l) => l.control?.matches("button"))).map((e) => e.outerHTML.slice(0, 160)))`));
+    assert.deepEqual(bad, [], page);
+    await act("fermer-actif");
+  }
+});
+
 await check("anglais : tout l’écran change, sauf le contenu du Web, puis retour au français", async () => {
   const SET = "ferrox://settings", BAR = "ferrox://haut";
   await act("page:settings");

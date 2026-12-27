@@ -136,7 +136,14 @@ fn line(tag: &str, label: &str, help: &str, control: &str) -> String {
             format!("<small hidden>{help}</small>"),
         )
     };
-    format!(r#"<{tag} class="reglage"><span>{label}</span>{button}{control}{help}</{tag}>"#)
+    // Le bouton d'aide suit le réglage : un `<label>` désigne son premier contrôle. `style.css` le remet près du nom.
+    // Nom explicite : sinon les lecteurs d'écran y ajoutent celui du bouton.
+    let control = if tag == "label" && !button.is_empty() && !control.contains("aria-label") {
+        control.replacen("<input ", &format!(r#"<input aria-label="{label}" "#), 1)
+    } else {
+        control.into()
+    };
+    format!(r#"<{tag} class="reglage"><span>{label}</span>{control}{button}{help}</{tag}>"#)
 }
 
 fn setting(label: &str, help: &str, control: &str) -> String {

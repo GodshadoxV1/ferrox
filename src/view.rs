@@ -246,7 +246,7 @@ pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str, lan
             r#"<div class="omni"><span id="etat" class="etat"></span><input id="url" data-i="omni" data-touches="omni-touche" "#,
             r#"spellcheck="false" autocomplete="off" placeholder="Rechercher ou saisir une adresse" aria-label="Adresse">"#,
             r#"<span id="etoile" class="groupe"></span></div><div id="outils" class="groupe"></div></div>"#,
-            r#"<div id="favoris" class="favoris"></div><div id="bandeau" class="bandeau"></div>"#
+            r#"<div id="favoris" class="favoris"></div><div id="bandeau" class="bandeau" role="status"></div>"#
         ),
         "cote" => r#"<div id="colonne" class="colonne"></div>"#,
         "pop" => r#"<div id="pop"></div>"#,

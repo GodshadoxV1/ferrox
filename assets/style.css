@@ -3,7 +3,7 @@
 @font-face { font-family: Poppins; font-weight: 600; src: url(/poppins-600) format("woff2"); }
 @font-face { font-family: Poppins; font-weight: 700; src: url(/poppins-700) format("woff2"); }
 :root {
-  --doux: color-mix(in srgb, var(--texte) 66%, var(--barre));
+  --doux: color-mix(in srgb, var(--texte) 74%, var(--barre));
   --trait: color-mix(in srgb, var(--texte) 14%, var(--barre));
   --survol: color-mix(in srgb, var(--texte) 9%, transparent);
   --petit: calc(var(--rayon) * .6);
@@ -206,6 +206,7 @@ nav button.ici::after { content: ""; position: absolute; inset: auto 0 6px; heig
 :is(h2, h2 + p) + .reglage { border-top: 0; }
 .reglage:last-child { min-height: 42px; padding-bottom: 0; }
 .reglage > span:first-child { flex: 1; min-width: 120px; font-size: 1.1em; font-weight: 500; }
+.reglage > :not(span:first-child, .aide) { order: 1; }
 .reglage small { flex-basis: 100%; color: var(--doux); font-size: 12px; }
 .aide { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border: var(--bord) solid var(--trait); border-radius: 50%; background: var(--champ); font-size: 12px; font-weight: 700; }
 .aide:hover, .aide[aria-expanded=true] { border-color: var(--accent); }

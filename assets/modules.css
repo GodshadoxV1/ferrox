@@ -73,7 +73,7 @@
 .mod-terminal .barre { border-block: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .mod-terminal :is(.omni, .recherche, .btn, .champ, textarea, .choix, .module, .couleurs label) { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .mod-terminal :is(.omni, .recherche):focus-within, .mod-terminal .module[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent), 0 0 14px color-mix(in srgb, var(--accent) 35%, transparent); }
-.mod-terminal .btn.fort { background: var(--accent); }
+.mod-terminal .btn:is(.fort, [aria-pressed=true]) { background: var(--accent); }
 .mod-terminal .recherche .ico { display: none; }
 .mod-terminal .recherche::before { content: "$"; color: var(--accent); font-size: 17px; }
 .mod-terminal :is(h1, .heure) { font-weight: 500; letter-spacing: -.05em; color: var(--accent); text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 55%, transparent); }
