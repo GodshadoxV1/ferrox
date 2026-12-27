@@ -317,6 +317,7 @@ await check("moteurs : mot-clé, ajout, refus d’une adresse invalide", async (
   await act("fermer-actif");
 });
 await check("onglets : épinglé, groupe, espace de travail", async () => {
+  await sleep(500); // l'onglet du contrôle précédent finit de se fermer
   await act("nouveau");
   await until("onglet", () => js(NEW, "true"));
   const count = (await tabs()).length;

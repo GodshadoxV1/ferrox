@@ -320,6 +320,21 @@
   });
   document.addEventListener("focusout", (e) => { if (e.target.id === "url") send("omni-sort"); });
   document.addEventListener("focusin", (e) => { if (e.target.id === "url") e.target.select(); });
+  // Le clic qui donne le clavier à l'adresse la sélectionne en entier : sans cela, il y placerait le curseur.
+  // Le champ reste l'élément actif quand la page a le clavier : c'est `blur` de la fenêtre qui le dit.
+  let entering = false, away = false;
+  window.addEventListener("blur", () => { away = true; });
+  document.addEventListener("keydown", () => { away = false; }, true);
+  document.addEventListener("pointerdown", (e) => {
+    entering = e.target.id === "url" && (away || document.activeElement !== e.target);
+    away = false;
+  }, true);
+  document.addEventListener("click", (e) => {
+    const el = e.target;
+    // Au tour suivant : Chromium ne replace le curseur qu'après `click`.
+    if (entering) setTimeout(() => { if (el.selectionStart === el.selectionEnd) el.select(); });
+    entering = false;
+  }, true);
 
   document.addEventListener("dragstart", (e) => {
     dragged = e.target.closest?.("[data-glisse], [data-cle]");
