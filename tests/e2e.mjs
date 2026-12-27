@@ -2,7 +2,7 @@
 // Usage : node tests/e2e.mjs <exécutable> [port] [options Chromium…]
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, readdirSync, existsSync, mkdirSync, readlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
@@ -613,11 +613,29 @@ await check("quitte proprement", async () => {
   assert.equal(await Promise.race([child.done, sleep(8000).then(() => "bloqué")]), 0);
   assert.equal(JSON.parse(readFileSync(join(data, "session.json"))).tabs.length, before.length);
 });
+// Extension posée pendant que Ferrox est fermé : elle n’est chargée qu’au démarrage.
+const essai = join(data, "extensions/essai");
+mkdirSync(essai, { recursive: true });
+writeFileSync(join(essai, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Essai", version: "1", permissions: ["tabs", "storage"], action: { default_popup: "p.html" } }));
+writeFileSync(join(essai, "p.html"), `<title>Essai</title><p id=o></p><script src=p.js></script>`);
+writeFileSync(join(essai, "p.js"), `chrome.storage.local.set({ a: 1 }).then(() => chrome.storage.local.get("a")).then(async (s) => { document.title = "Essai " + s.a; o.textContent = JSON.stringify([await chrome.tabs.query({}), await chrome.tabs.query({ active: true, currentWindow: true })]); });`);
+const kept = JSON.parse(readFileSync(join(data, "reglages.json"), "utf8"));
+writeFileSync(join(data, "reglages.json"), JSON.stringify({ ...kept, extensions: { essai: true } }));
 await check("restaure la session, onglets en veille, et ouvre l’adresse reçue", async () => {
   await start(base + "/deux");
   await until("onglets", async () => (await tabs()).length === before.length + 1);
   assert.equal(await top(`document.querySelectorAll(".onglet.dort").length`), before.length);
   await until("actif", () => top(`document.querySelector(".actif .titre").textContent.startsWith("Deux")`));
+});
+await check("extension : sa fenêtre s’ouvre dans le panneau, avec ses propres droits", async () => {
+  await act("menu-extensions");
+  await until("menu", () => js("ferrox://pop", `[...document.querySelectorAll('[data-a="panneau"]')].some((b) => /Essai/.test(b.textContent))`));
+  const count = (await tabs()).length;
+  await click("ferrox://pop", '[data-a="panneau"]');
+  await until("fenêtre", async () => (await js("chrome-extension://", "document.title")) === "Essai 1");
+  assert.equal((await tabs()).length, count);
+  if (process.env.VOIR) console.log(await js("chrome-extension://", "document.querySelector('#o').textContent"));
+  await act("panneau-fermer");
 });
 await check("un second lancement ouvre un onglet dans la fenêtre existante", async () => {
   const count = (await tabs()).length, first = child;

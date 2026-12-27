@@ -372,6 +372,7 @@ enum Shown {
     Group(u32),
     Profiles,
     Panels,
+    Extensions,
     /// Site affiché : protections et règles.
     Site,
     /// Comptes à choisir pour remplir un formulaire.
@@ -2017,6 +2018,10 @@ impl App {
             "panneau" => {
                 self.close_popup();
                 self.show_panel(&msg.v);
+            }
+            "extensions-gerer" => {
+                self.close_popup();
+                self.open_settings("extensions", "");
             }
             "panneau-plus" => {
                 self.close_popup();

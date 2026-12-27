@@ -2,6 +2,7 @@
 
 use super::{App, Popup, Shown, Tab, TabInfo};
 use crate::{
+    ext,
     profiles,
     scheme::Msg,
     store::{base_dir, Group, SavedTab, Space},
@@ -13,11 +14,12 @@ impl App {
     pub(super) fn tab_message(&mut self, browser: i32, msg: &Msg) -> bool {
         let id = msg.id;
         match msg.a.as_str() {
-            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-panneaux" | "menu-onglet" | "menu-groupe" => {
+            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-panneaux" | "menu-extensions" | "menu-onglet" | "menu-groupe" => {
                 let shown = match msg.a.as_str() {
                     "menu" => Shown::Main,
                     "menu-espaces" => Shown::Spaces,
                     "menu-onglet" => Shown::Tab(id),
+                    "menu-extensions" => Shown::Extensions,
                     "menu-panneaux" => Shown::Panels,
                     "menu-profils" => Shown::Profiles,
                     "menu-site" => {
@@ -38,7 +40,7 @@ impl App {
                 let (x, y) = match (from_menu, &self.shown) {
                     (true, _) => self.menu_at, // sous-menu : à la place du menu ouvert
                     (_, Shown::Site) => (msg.x - 60, msg.y + 4),
-                    (_, Shown::Main | Shown::Panels) => (msg.x - width, msg.y + 4),
+                    (_, Shown::Main | Shown::Panels | Shown::Extensions) => (msg.x - width, msg.y + 4),
                     // Les coordonnées viennent d'une vue posée sous la barre du haut.
                     _ => {
                         (msg.x, msg.y + if below { super::TOP_H.load(std::sync::atomic::Ordering::Relaxed) } else { 0 })
@@ -176,9 +178,14 @@ impl App {
                 tab.map(|t| view::tab_menu(&t.info, &self.groups, &self.spaces)).unwrap_or_default()
             }
             Shown::Panels => {
-                let shown = self.docked.iter().find(|t| t.info.id == self.panel).map(|t| t.origin.as_str());
                 let here = self.tabs.iter().find(|t| t.info.id == self.active).map_or("", |t| t.info.url.as_str());
-                view::panel_menu(&self.store.config.panels, shown, here)
+                view::panel_menu(&self.store.config.panels, self.shown_panel(), here)
+            }
+            Shown::Extensions => {
+                let loaded = super::extensions();
+                let mut running = ext::list(&self.store.config.extensions);
+                running.retain(|(e, on)| *on && ext::is_loaded(loaded, &e.dir));
+                view::extension_menu(&running.into_iter().map(|e| e.0).collect::<Vec<_>>(), self.shown_panel())
             }
             Shown::Profiles => view::profile_menu(&profiles::list(base_dir()), profiles::current()),
             Shown::Site => match self.tabs.iter().find(|t| t.info.id == self.active) {
@@ -191,6 +198,10 @@ impl App {
             Shown::Logins(html) => Menu { html: html.clone(), height: 0 },
             Shown::Group(id) => self.groups.iter().find(|g| g.id == *id).map(view::group_menu).unwrap_or_default(),
         }
+    }
+
+    fn shown_panel(&self) -> Option<&str> {
+        self.docked.iter().find(|t| t.info.id == self.panel).map(|t| t.origin.as_str())
     }
 
     fn done_menu(&mut self) -> bool {

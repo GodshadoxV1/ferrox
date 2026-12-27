@@ -408,7 +408,7 @@ impl Default for Config {
 
 const LOOK: u32 = 2;
 /// Boutons d'origine de la barre d'outils.
-pub const TOOLBAR: [&str; 10] = [
+pub const TOOLBAR: [&str; 11] = [
     "precedent",
     "suivant",
     "recharger",
@@ -417,6 +417,7 @@ pub const TOOLBAR: [&str; 10] = [
     "ambiance",
     "page:passwords",
     "page:history",
+    "menu-extensions",
     "menu-panneaux",
     "menu",
 ];

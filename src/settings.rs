@@ -1002,15 +1002,14 @@ pub fn extension_list(facts: &Facts, config: &Config) -> String {
     let mut out = String::new();
     for (extension, on) in &facts.extensions {
         let (dir, name) = (esc(&extension.dir), esc(&extension.name));
-        let running = *on && facts.loaded.split(',').any(|d| d.ends_with(&extension.dir));
-        let page = |file: &str, label: &str| {
+        let running = *on && crate::ext::is_loaded(&facts.loaded, &extension.dir);
+        let page = |act: &str, file: &str, label: &str| {
             if file.is_empty() || !running {
                 return String::new();
             }
             format!(
-                r#"<button class="btn" data-a="ouvrir-onglet" data-v="chrome-extension://{}/{}">{label}</button>"#,
-                extension.id,
-                esc(file)
+                r#"<button class="btn" data-a="{act}" data-v="{}">{label}</button>"#,
+                esc(&extension.url(file))
             )
         };
         let wants: String = extension.wants.iter().take(12).map(|w| format!("<li>{}</li>", esc(w))).collect();
@@ -1020,8 +1019,8 @@ pub fn extension_list(facts: &Facts, config: &Config) -> String {
             esc(&extension.version),
             esc(&extension.about),
             if *on { " checked" } else { "" },
-            page(&extension.popup, "Ouvrir"),
-            page(&extension.options, "Options"),
+            page("panneau", &extension.popup, "Ouvrir"),
+            page("ouvrir-onglet", &extension.options, "Options"),
         );
     }
     if out.is_empty() {
@@ -1041,7 +1040,7 @@ fn extensions_section(config: &Config, facts: &Facts) -> String {
         &format!(r#"<div id="extensions">{}</div>{add}"#, extension_list(facts, config)),
     ) + &card(
         "Ce qui ne marche pas",
-        "Le Chrome Web Store n’installe rien ici : utilisez le fichier publié par l’auteur, souvent sur GitHub, ou l’import depuis Chrome. Il n’y a ni mise à jour automatique, ni bouton dans la barre : « Ouvrir » affiche la fenêtre de l’extension dans un onglet. Celles qui pilotent les onglets de Chrome peuvent rester sans effet.",
+        "Le Chrome Web Store n’installe rien ici : utilisez le fichier publié par l’auteur, souvent sur GitHub, ou l’import depuis Chrome. Il n’y a pas de mise à jour automatique : réinstallez la nouvelle version par-dessus. La fenêtre d’une extension s’ouvre dans le panneau latéral. Ses raccourcis clavier et son compteur sur le bouton ne sont pas repris. Ferrox ne montre pas ses onglets aux extensions : une fenêtre qui veut agir sur « l’onglet actif » n’en trouvera aucun. Celles qui agissent dans les pages ou filtrent le réseau ne sont pas gênées.",
         r#"<div class="actions"><button class="btn" data-a="ouvrir-onglet" data-v="https://github.com/uBlockOrigin/uBOL-home/releases">uBlock Origin Lite</button></div>"#,
     )
 }

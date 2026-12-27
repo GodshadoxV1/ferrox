@@ -2,6 +2,7 @@
 //! Tout texte venant du web (titres, adresses) passe par [`esc`].
 
 use crate::{
+    ext::Extension,
     focus::Phase,
     keys, modules,
     nav::{self, Suggestion},
@@ -447,7 +448,7 @@ pub fn tab_column(tabs: &[&TabInfo], active: u32, groups: &[Group], spaces: &[Sp
 }
 
 /// Boutons proposés pour la barre d'outils : action, icône, libellé.
-pub const TOOLS: [(&str, &str, &str); 19] = [
+pub const TOOLS: [(&str, &str, &str); 20] = [
     ("precedent", "back", "Page précédente"),
     ("suivant", "forward", "Page suivante"),
     ("recharger", "reload", "Recharger"),
@@ -465,6 +466,7 @@ pub const TOOLS: [(&str, &str, &str); 19] = [
     ("dupliquer", "copie", "Dupliquer l’onglet"),
     ("onglets-cote", "module", "Onglets en haut ou sur le côté"),
     ("imprimer", "print", "Imprimer"),
+    ("menu-extensions", "puzzle", "Extensions"),
     ("menu-panneaux", "panneau", "Panneau : notes et sites épinglés"),
     ("menu", "menu", "Menu"),
 ];
@@ -713,6 +715,7 @@ pub fn menu(config: &Config, closed: bool) -> Menu {
         ("rouvrir", "history", "Rouvrir l’onglet fermé"),
         ("menu-espaces", "couches", "Espaces de travail…"),
         ("menu-panneaux", "panneau", "Panneau latéral…"),
+        ("menu-extensions", "puzzle", "Extensions…"),
         ("menu-profils", "profil", "Profils…"),
         ("", "", ""),
         ("page:history", "history", "Historique"),
@@ -869,6 +872,34 @@ pub fn panel_menu(panels: &[Link], shown: Option<&str>, here: &str) -> Menu {
             menu.row("panneau-moins", "poubelle", "Retirer de cette liste", "", "");
         }
     }
+    menu
+}
+
+/// Extensions en marche : leur fenêtre s'ouvre dans le panneau, leurs options dans un onglet.
+pub fn extension_menu(extensions: &[Extension], shown: Option<&str>) -> Menu {
+    let mut menu = Menu::new();
+    for extension in extensions {
+        let popup = extension.url(&extension.popup);
+        let image = if shown == Some(&popup) { "coche" } else { "puzzle" };
+        let page = |url: &str| format!(r#"data-v="{}""#, esc(url));
+        if extension.popup.is_empty() {
+            menu.row("panneau", image, &extension.name, "disabled", "");
+        } else {
+            menu.row("panneau", image, &extension.name, &page(&popup), "");
+        }
+        if !extension.options.is_empty() {
+            let label = format!("{} : options", extension.name);
+            menu.row("ouvrir-onglet", "gear", &label, &page(&extension.url(&extension.options)), "");
+        }
+    }
+    if extensions.is_empty() {
+        menu.row("", "puzzle", "Aucune extension en marche", "disabled", "");
+    }
+    menu.sep();
+    if shown.is_some_and(|url| url.starts_with("chrome-extension:")) {
+        menu.row("panneau-fermer", "x", "Fermer ce panneau et l’arrêter", "", "");
+    }
+    menu.row("extensions-gerer", "gear", "Gérer les extensions", "", "");
     menu
 }
 
@@ -1055,6 +1086,11 @@ mod tests {
 
     const EVIL: &str = r#"<img src=x onerror="alert(1)">'&"#;
 
+    fn evil_extension() -> Extension {
+        let evil = || EVIL.to_owned();
+        Extension { dir: evil(), id: evil(), name: evil(), version: evil(), about: evil(), wants: vec![evil()], popup: evil(), options: evil() }
+    }
+
     #[test]
     fn web_text_is_always_escaped() {
         let tab = TabInfo { id: 1, url: EVIL.into(), title: EVIL.into(), icon: EVIL.into(), ..Default::default() };
@@ -1120,6 +1156,7 @@ mod tests {
             .html,
             panel_menu(&[Link { url: EVIL.into(), title: EVIL.into(), ..Link::default() }], Some(EVIL), EVIL).html,
             notes(EVIL),
+            extension_menu(&[evil_extension()], None).html,
             profile_menu(&[Profile { id: 1, name: EVIL.into(), open: true }], 0).html,
             permission_band(EVIL, EVIL),
             auth_band(EVIL),

@@ -38,6 +38,17 @@ pub fn enabled(list: &BTreeMap<String, bool>) -> String {
     dirs.map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>().join(",")
 }
 
+/// Chargée par Chromium depuis le démarrage. `loaded` : ce que [`enabled`] a rendu alors.
+pub fn is_loaded(loaded: &str, dir: &str) -> bool {
+    loaded.split(',').any(|path| Path::new(path).file_name().is_some_and(|name| name == dir))
+}
+
+impl Extension {
+    pub fn url(&self, file: &str) -> String {
+        format!("chrome-extension://{}/{file}", self.id)
+    }
+}
+
 fn is_plain(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -263,6 +274,7 @@ mod tests {
         write(r#"{"manifest_version":2,"name":"x"}"#);
         assert!(read(&dir, "x").err().unwrap().contains("Manifest V3"));
         assert!(!is_plain("../x") && !is_plain("") && is_plain("ublock-2"));
+        assert!(is_loaded("/a/ad-x,/a/b", "b") && !is_loaded("/a/ad-x,/a/b", "x") && !is_loaded("", "x"));
         fs::remove_dir_all(dir).unwrap();
     }
 }
