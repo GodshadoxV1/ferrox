@@ -83,6 +83,28 @@ wrap_scheme_handler_factory! {
                     let (kind, id) = (path.to_owned(), url.split_once('?').map_or("", |p| p.1).to_owned());
                     Reply::new(Arc::new(Mutex::new(State::Todo(Box::new(move || media(&kind, &id, &range))))))
                 }
+                "capture-image" => {
+                    // Elle peut montrer un onglet privé : pas sans le jeton de nos pages.
+                    if url.split_once('?').is_none_or(|p| p.1 != TOKEN.as_str()) {
+                        return Some(reply(Answer::status(403)));
+                    }
+                    let image = CAPTURE.lock().expect("capture").clone();
+                    let status = if image.is_empty() { 404 } else { 200 };
+                    let headers = vec![("Cache-Control", "no-store".into())];
+                    let body = Body::Memory(Cursor::new(image));
+                    reply(Answer { mime: "image/png", headers, body, ..Answer::status(status) })
+                }
+                "capture-fichier" => {
+                    if !trusted(request) {
+                        return Some(reply(Answer::status(403)));
+                    }
+                    let image = body(request);
+                    Reply::new(Arc::new(Mutex::new(State::Todo(Box::new(move || {
+                        let (status, text) = save_capture(&image).map_or_else(|e| (422, e), |path| (200, path));
+                        let body = Body::Memory(Cursor::new(text.into_bytes()));
+                        Answer { mime: "text/plain", body, ..Answer::status(status) }
+                    })))))
+                }
                 "fond-debut" | "fond-suite" | "fond-mini" | "film-image" | "film-bloc" | "son-debut" => {
                     if !trusted(request) {
                         return Some(reply(Answer::status(403)));
@@ -111,6 +133,20 @@ wrap_scheme_handler_factory! {
             })
         }
     }
+}
+
+/// Dernière capture. Jamais sur le disque tant que l'utilisateur ne l'enregistre pas.
+pub static CAPTURE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+fn save_capture(image: &[u8]) -> Result<String, String> {
+    if !image.starts_with(b"\x89PNG") {
+        return Err("Image invalide.".into());
+    }
+    let chosen = PathBuf::from(&CONFIG.read().expect("réglages").download_dir);
+    let folder = if chosen.is_dir() { chosen } else { crate::store::downloads_dir() };
+    let path = crate::store::unique_path(&folder, "Capture Ferrox.png");
+    std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, image)).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn page(name: &str) -> Answer {

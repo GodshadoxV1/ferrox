@@ -16,7 +16,7 @@ const fn action(id: &'static str, name: &'static str, default: &'static str) -> 
     Action { id, name, default }
 }
 
-pub const ACTIONS: [Action; 35] = [
+pub const ACTIONS: [Action; 37] = [
     action("nouveau", "Nouvel onglet", "Ctrl+T"),
     action("prive", "Nouvel onglet privé", "Ctrl+Maj+N"),
     action("rouvrir", "Rouvrir l’onglet fermé", "Ctrl+Maj+T"),
@@ -35,6 +35,8 @@ pub const ACTIONS: [Action; 35] = [
     action("favori", "Ajouter aux favoris", "Ctrl+D"),
     action("bande-trouver", "Rechercher dans la page", "Ctrl+F"),
     action("imprimer", "Imprimer", "Ctrl+P"),
+    action("capture", "Capturer ce qui est affiché", "Ctrl+Maj+S"),
+    action("capture-page", "Capturer toute la page", ""),
     action("source", "Code source", "Ctrl+U"),
     action("outils-dev", "Outils de développement", "Ctrl+Maj+I"),
     action("plein-ecran", "Plein écran", "F11"),

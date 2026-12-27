@@ -26,7 +26,7 @@ use crate::{
     shield,
     store::{base_dir, Closed, Engine, Group, Kept, Link, SavedTab, Space, Store, Theme, data_dir, now, rgb},
     vault::Vault,
-    view::{self, Bar, TabInfo},
+    view::{self, Bar, Player, TabInfo},
     widgets::{Live, Widget},
 };
 use cef::{rc::*, *};
@@ -117,7 +117,6 @@ pub enum Ev {
     ToastOver(u32),
     Save,
     Tick,
-    Idle(u32),
 }
 
 static QUEUE: Mutex<VecDeque<Ev>> = Mutex::new(VecDeque::new());
@@ -341,6 +340,24 @@ impl Tab {
         }
     }
 
+    /// Commande DevTools. `done` ne vient jamais si la page est figée ou se ferme, ni si une autre part avant sa
+    /// réponse : la dernière demande l'emporte.
+    fn ask(&mut self, method: &str, params: serde_json::Value, done: impl FnOnce(&mut App, serde_json::Value) + Send + 'static) {
+        let Some(host) = self.browser.as_ref().and_then(ImplBrowser::host) else { return };
+        let call = Arc::new(AtomicI32::new(-1));
+        let answer: Answered = Box::new(done);
+        self.probe = host.add_dev_tools_message_observer(Some(&mut Probe::new(call.clone(), Arc::new(Mutex::new(Some(answer))))));
+        let text = CefString::from(params.to_string().as_str());
+        let mut params = parse_json(Some(&text), JsonParserOptions::default()).and_then(|v| v.dictionary());
+        call.store(host.execute_dev_tools_method(0, Some(&method.into()), params.as_mut()), Relaxed);
+    }
+
+    /// Évalue un script dans la page. Ce qu'il rend vient du site : à traiter comme tel.
+    fn evaluate(&mut self, script: &str, done: impl FnOnce(&mut App, serde_json::Value) + Send + 'static) {
+        let params = serde_json::json!({ "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true });
+        self.ask("Runtime.evaluate", params, |app, mut value| done(app, value["result"]["value"].take()));
+    }
+
     /// Fait partie de la session enregistrée.
     fn kept(&self) -> bool {
         !self.info.private && !self.info.brief && !self.info.url.is_empty()
@@ -373,6 +390,7 @@ enum Shown {
     Profiles,
     Panels,
     Extensions,
+    Media,
     /// Site affiché : protections et règles.
     Site,
     /// Comptes à choisir pour remplir un formulaire.
@@ -477,6 +495,8 @@ pub(crate) struct App {
     once: Vec<(u32, String)>,
     list_query: Option<Urlrequest>,
     list_said: String,
+    /// Lecteurs trouvés dans les onglets.
+    players: Vec<Player>,
     profile_said: String,
     cache: Option<u64>,
     pulsing: bool,
@@ -560,6 +580,7 @@ impl App {
             once: Vec::new(),
             list_query: None,
             list_said: String::new(),
+            players: Vec::new(),
             profile_said: String::new(),
             cache: None,
             pulsing: false,
@@ -800,7 +821,6 @@ impl App {
                 self.fetch_list(false);
                 later(Ev::Tick, 60_000);
             }
-            Ev::Idle(id) => self.sleep(id),
             Ev::Tally => self.tally(),
             Ev::Pulse => {
                 self.pulsing = false;
@@ -1287,14 +1307,12 @@ impl App {
             t.info.id != active && !t.info.loading && !t.capture && !t.info.private && !awake && t.used.elapsed() >= limit
         };
         for tab in self.tabs.iter_mut().filter(idle) {
-            let Some(host) = tab.browser.as_ref().and_then(ImplBrowser::host) else { continue };
-            tab.probe = host.add_dev_tools_message_observer(Some(&mut Probe::new(tab.info.id)));
-            let params = dictionary_value_create();
-            if let Some(mut params) = params {
-                params.set_string(Some(&"expression".into()), Some(&include_str!("../assets/inactif.js").into()));
-                params.set_bool(Some(&"returnByValue".into()), 1);
-                host.execute_dev_tools_method(0, Some(&"Runtime.evaluate".into()), Some(&mut params));
-            }
+            let id = tab.info.id;
+            tab.evaluate(include_str!("../assets/inactif.js"), move |app, value| {
+                if value == true {
+                    app.sleep(id);
+                }
+            });
         }
     }
 
@@ -1813,6 +1831,8 @@ impl App {
                 ids.iter().for_each(|id| self.sleep(*id));
                 self.say("lune", &format!("{} onglets mis en veille.", ids.len()), None);
             }
+            "capture" => self.capture_page(false),
+            "capture-page" => self.capture_page(true),
             "copier-adresse" => {
                 if let Some(url) = self.current().map(|t| t.info.url.clone()) {
                     emit(Ev::Copy(url));
@@ -2019,6 +2039,11 @@ impl App {
                 self.close_popup();
                 self.show_panel(&msg.v);
             }
+            "lecteur-jouer" | "lecteur-image" => {
+                let action = if msg.a == "lecteur-jouer" { "jouer" } else { "image" };
+                self.ask_player(msg.id, action);
+            }
+            "lecteur-voir" => self.activate(msg.id),
             "extensions-gerer" => {
                 self.close_popup();
                 self.open_settings("extensions", "");
@@ -2534,6 +2559,64 @@ impl App {
         self.render_settings();
     }
 
+    /// Cherche un lecteur dans chaque onglet éveillé, panneau compris.
+    fn find_players(&mut self) {
+        self.players.clear();
+        let web = |t: &&Tab| t.browser.is_some() && t.info.url.starts_with("http");
+        let ids: Vec<u32> = self.tabs.iter().chain(&self.docked).filter(web).map(|t| t.info.id).collect();
+        ids.into_iter().for_each(|id| self.ask_player(id, ""));
+    }
+
+    fn ask_player(&mut self, id: u32, action: &str) {
+        let script = include_str!("../assets/lecture.js").replace("(ACTION)", &format!("({})", json(&action)));
+        let Some(tab) = self.tab(id) else { return };
+        tab.evaluate(&script, move |app, value| {
+            app.players.retain(|p| p.id != id);
+            if let Ok(player) = serde_json::from_value::<Player>(value) {
+                app.players.push(Player { id, ..player });
+                app.players.sort_by_key(|p| (!p.playing, p.id));
+            }
+            if app.shown == Shown::Media && app.popup == Popup::Menu {
+                app.show_menu();
+            }
+        });
+    }
+
+    /// Image de l'onglet, gardée en mémoire et ouverte dans la page de retouche. `whole` : toute la hauteur.
+    fn capture_page(&mut self, whole: bool) {
+        let private = self.current().is_some_and(|t| t.info.private);
+        let take = move |app: &mut App, clip: Option<serde_json::Value>| {
+            let mut params = serde_json::json!({ "format": "png", "captureBeyondViewport": clip.is_some() });
+            if let Some(clip) = clip {
+                params["clip"] = clip;
+            }
+            let Some(tab) = app.current() else { return };
+            tab.ask("Page.captureScreenshot", params, move |app, value| {
+                match value["data"].as_str().and_then(crate::ext::base64) {
+                    Some(image) => {
+                        *crate::scheme::CAPTURE.lock().expect("capture") = image;
+                        app.open("ferrox://capture/", private, false, Some(app.active));
+                    }
+                    None => app.say("alert", "Cette page n’a pas pu être capturée.", None),
+                }
+            });
+        };
+        if !whole {
+            return take(self, None);
+        }
+        let Some(tab) = self.current() else { return };
+        tab.ask("Page.getLayoutMetrics", serde_json::json!({}), move |app, value| {
+            let size = &value["cssContentSize"];
+            let (width, height) = (size["width"].as_f64().unwrap_or(0.0), size["height"].as_f64().unwrap_or(0.0));
+            if width < 1.0 || height < 1.0 {
+                return app.say("alert", "Cette page n’a pas pu être capturée.", None);
+            }
+            // Chromium ne sait pas dessiner une image plus haute.
+            let clip = serde_json::json!({ "x": 0, "y": 0, "width": width, "height": height.min(16_000.0), "scale": 1 });
+            take(app, Some(clip));
+        });
+    }
+
     /// Rouvre une session enregistrée dans un espace neuf, onglets en veille : rien d'ouvert n'est touché.
     fn open_kept(&mut self, id: u32) {
         let Some(kept) = self.store.session.kept.iter().find(|k| k.id == id).cloned() else { return };
@@ -2828,21 +2911,30 @@ fn interface(id: u32, name: &str) -> Option<BrowserView> {
     )
 }
 
+type Answered = Box<dyn FnOnce(&mut App, serde_json::Value) + Send>;
+
+// Réponse à une seule commande DevTools. `call` : son numéro, connu après l'envoi mais avant la réponse.
 wrap_dev_tools_message_observer! {
-    struct Probe { id: u32 }
+    struct Probe { call: Arc<AtomicI32>, done: Arc<Mutex<Option<Answered>>> }
 
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(
             &self,
             _browser: Option<&mut Browser>,
-            _message_id: i32,
+            message_id: i32,
             success: i32,
             result: Option<&[u8]>,
         ) {
-            let value: serde_json::Value = result.and_then(|r| serde_json::from_slice(r).ok()).unwrap_or_default();
-            if success != 0 && value["result"]["value"] == true {
-                emit(Ev::Idle(self.id));
+            if message_id != self.call.load(Relaxed) {
+                return;
             }
+            let Some(done) = self.done.lock().expect("réponse").take() else { return };
+            // Une capture de page entière pèse des mégaoctets : jamais sur ce fil.
+            let result = result.filter(|_| success != 0).map(<[u8]>::to_vec).unwrap_or_default();
+            thread::spawn(move || {
+                let value = serde_json::from_slice(&result).unwrap_or_default();
+                emit(Ev::Done(Box::new(move |app| done(app, value))));
+            });
         }
     }
 }

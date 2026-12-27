@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Commandes simples : action, nom, et mots qui la font trouver aussi.
-pub const COMMANDS: [(&str, &str, &str); 34] = [
+pub const COMMANDS: [(&str, &str, &str); 36] = [
     ("nouveau", "Nouvel onglet", ""),
     ("prive", "Nouvel onglet privé", "incognito navigation privée"),
     ("rouvrir", "Rouvrir l’onglet fermé", "restaurer"),
@@ -19,6 +19,8 @@ pub const COMMANDS: [(&str, &str, &str); 34] = [
     ("fermer-autres", "Fermer les autres onglets", ""),
     ("fermer-inactifs", "Fermer les onglets inactifs", "vieux inutilisés nettoyer"),
     ("fermer-doubles", "Fermer les onglets en double", "doublons nettoyer"),
+    ("capture", "Capturer ce qui est affiché", "écran image photo annoter"),
+    ("capture-page", "Capturer toute la page", "écran image photo annoter"),
     ("tout-dormir", "Mettre les autres onglets en veille", "mémoire suspendre libérer"),
     ("travail", "Commencer une séance de travail", "concentration focus pomodoro minuteur"),
     ("clair-sombre", "Passer du clair au sombre", "thème nuit jour"),

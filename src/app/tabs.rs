@@ -14,11 +14,12 @@ impl App {
     pub(super) fn tab_message(&mut self, browser: i32, msg: &Msg) -> bool {
         let id = msg.id;
         match msg.a.as_str() {
-            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-panneaux" | "menu-extensions" | "menu-onglet" | "menu-groupe" => {
+            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-panneaux" | "menu-extensions" | "menu-lecteurs" | "menu-onglet" | "menu-groupe" => {
                 let shown = match msg.a.as_str() {
                     "menu" => Shown::Main,
                     "menu-espaces" => Shown::Spaces,
                     "menu-onglet" => Shown::Tab(id),
+                    "menu-lecteurs" => Shown::Media,
                     "menu-extensions" => Shown::Extensions,
                     "menu-panneaux" => Shown::Panels,
                     "menu-profils" => Shown::Profiles,
@@ -34,13 +35,16 @@ impl App {
                     return true;
                 }
                 self.shown = shown;
+                if self.shown == Shown::Media {
+                    self.find_players();
+                }
                 let menu = self.menu();
                 let width = 310;
                 let below = self.side.browser.as_ref().is_some_and(|b| b.identifier() == browser);
                 let (x, y) = match (from_menu, &self.shown) {
                     (true, _) => self.menu_at, // sous-menu : à la place du menu ouvert
                     (_, Shown::Site) => (msg.x - 60, msg.y + 4),
-                    (_, Shown::Main | Shown::Panels | Shown::Extensions) => (msg.x - width, msg.y + 4),
+                    (_, Shown::Main | Shown::Panels | Shown::Extensions | Shown::Media) => (msg.x - width, msg.y + 4),
                     // Les coordonnées viennent d'une vue posée sous la barre du haut.
                     _ => {
                         (msg.x, msg.y + if below { super::TOP_H.load(std::sync::atomic::Ordering::Relaxed) } else { 0 })
@@ -147,9 +151,7 @@ impl App {
                 self.spaces.push(Space { id, name: format!("Espace {}", id + 1) });
                 self.go_to_space(id);
                 self.shown = Shown::Spaces;
-                let height = self.menu().height;
-                let (x, y) = self.menu_at;
-                self.show_popup(Popup::Menu, x.max(0), y, 310, height);
+                self.show_menu();
             }
             "espace-nom" => {
                 if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) {
@@ -181,6 +183,7 @@ impl App {
                 let here = self.tabs.iter().find(|t| t.info.id == self.active).map_or("", |t| t.info.url.as_str());
                 view::panel_menu(&self.store.config.panels, self.shown_panel(), here)
             }
+            Shown::Media => view::player_menu(&self.players),
             Shown::Extensions => {
                 let loaded = super::extensions();
                 let mut running = ext::list(&self.store.config.extensions);
@@ -198,6 +201,13 @@ impl App {
             Shown::Logins(html) => Menu { html: html.clone(), height: 0 },
             Shown::Group(id) => self.groups.iter().find(|g| g.id == *id).map(view::group_menu).unwrap_or_default(),
         }
+    }
+
+    /// Redessine le menu ouvert, à sa nouvelle hauteur.
+    pub(super) fn show_menu(&mut self) {
+        let height = self.menu().height;
+        let (x, y) = self.menu_at;
+        self.show_popup(Popup::Menu, x.max(0), y, 310, height);
     }
 
     fn shown_panel(&self) -> Option<&str> {

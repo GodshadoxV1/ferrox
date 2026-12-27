@@ -422,3 +422,5 @@ p.alerte { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent); 
 .bloc-notes { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 48px); }
 .bloc-notes h1 { font-size: 20px; margin: 0; }
 .bloc-notes textarea { flex: 1; height: auto; padding: 12px; line-height: 1.6; resize: none; user-select: text; }
+.outils-capture { position: sticky; top: 0; z-index: 1; padding: 10px 0; background: var(--barre); }
+.capture { max-width: 100%; border: var(--bord) solid var(--trait); cursor: crosshair; touch-action: none; }

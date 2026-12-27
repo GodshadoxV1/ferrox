@@ -166,11 +166,18 @@ fn identifier(path: &Path, key: Option<&str>) -> String {
     sum[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| char::from(b'a' + n)).collect()
 }
 
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let (mut out, mut bits, mut count) = (Vec::new(), 0u32, 0);
+pub fn base64(text: &str) -> Option<Vec<u8>> {
+    let (mut out, mut bits, mut count) = (Vec::with_capacity(text.len() / 4 * 3), 0u32, 0);
     for c in text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
-        let value = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().position(|x| *x == c)?;
-        bits = bits << 6 | value as u32;
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(value);
         count += 6;
         if count >= 8 {
             count -= 8;
@@ -253,6 +260,8 @@ mod tests {
     fn identifiers_match_chromium() {
         // Clé publique et identifiant publiés dans la documentation de Chromium (extension de test).
         assert_eq!(base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(base64("+/+/ AZaz09").unwrap(), [0xfb, 0xff, 0xbf, 0x01, 0x96, 0xb3, 0xd3]);
+        assert_eq!(base64("a*b="), None);
         let id = identifier(Path::new("/a/b"), None);
         assert!(id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)));
         assert_ne!(id, identifier(Path::new("/a/c"), None));

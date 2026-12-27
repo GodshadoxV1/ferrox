@@ -25,6 +25,13 @@ const site = createServer((req, res) => {
   if (req.url === "/deux") return html(`<title>${EVIL.replaceAll("<", "&lt;")}</title><p id=o></p><script>o.textContent=!!window.opener</script>mot mot mot`);
   if (req.url === "/compte") return html(`<title>Compte</title><form><input id=nom name=login><input id=mot type=password></form>`);
   if (req.url === "/flux.xml") return res.end(`<rss><channel><title>Essai</title><item><title>Un &amp; deux</title><link>${base}/deux</link></item><item><title><![CDATA[Trois]]></title><link>${base}/</link></item></channel></rss>`);
+  if (req.url === "/radio") return html("<title>Radio</title><audio src=/son.wav loop></audio>");
+  if (req.url === "/son.wav") {
+    const n = 16000, w = Buffer.alloc(44 + n);
+    w.write("RIFF", 0); w.writeUInt32LE(36 + n, 4); w.write("WAVEfmt ", 8); w.writeUInt32LE(16, 16); w.writeUInt16LE(1, 20); w.writeUInt16LE(1, 22);
+    w.writeUInt32LE(8000, 24); w.writeUInt32LE(8000, 28); w.writeUInt16LE(1, 32); w.writeUInt16LE(8, 34); w.write("data", 36); w.writeUInt32LE(n, 40); w.fill(128, 44);
+    return res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": w.length }).end(w);
+  }
   if (req.url === "/form") return html("<title>Formulaire</title><input>");
   html(`<title>Accueil test</title><a id=lien href=/deux target=_blank rel=opener>lien</a><a id=zip href=/zip>zip</a>`);
 }).listen(0, "127.0.0.1");
@@ -563,6 +570,45 @@ await check("session enregistrée, puis rouverte dans un espace neuf", async () 
   for (const _ of inside) { await act("fermer-actif"); await sleep(300); }
   await act("espace-moins", { id: session.space });
   await until("retour", async () => (await tabs()).includes("Historique"));
+});
+await check("lecteurs : la musique d’un onglet se met en pause depuis la barre", async () => {
+  const RADIO = base + "/radio", POP = "ferrox://pop", paused = () => js(RADIO, `document.querySelector("audio").paused`);
+  await act("nouveau");
+  await until("onglet", () => js("ferrox://newtab", "true"));
+  await visit(RADIO);
+  await until("page", async () => (await targets()).some((t) => t.url === RADIO) && js(RADIO, `!!document.querySelector("audio")`));
+  await js(RADIO, `document.querySelector("audio").play()`);
+  await act("menu-lecteurs");
+  await until("lecteur", () => js(POP, `/Radio/.test(document.querySelector('[data-a="lecteur-jouer"]')?.textContent)`));
+  await click(POP, '[data-a="lecteur-jouer"]');
+  await until("pause", paused);
+  await click(POP, '[data-a="lecteur-jouer"]');
+  await until("reprise", async () => !(await paused()));
+  await act("fermer-actif");
+});
+await check("capture : page entière, recadrage, fichier enregistré", async () => {
+  const CAP = "ferrox://capture";
+  await act("nouveau");
+  await until("onglet", () => js("ferrox://newtab", "true"));
+  await visit(base + "/form?capture");
+  await until("page", async () => (await targets()).some((t) => t.url === base + "/form?capture"));
+  await until("corps", () => js(base + "/form?capture", `document.readyState === "complete" && !!(document.body.style.height = "3000px")`));
+  await sleep(300);
+  await act("capture-page");
+  const height = await until("image", () => js(CAP, `document.querySelector("canvas")?.height`));
+  assert.ok(height >= 3000, `hauteur ${height}`);
+  await js(CAP, `(() => {
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Recadrer").click();
+    const c = document.querySelector("canvas"), r = c.getBoundingClientRect(); c.setPointerCapture = () => {};
+    const go = (type, x, y) => c["onpointer" + type]({ clientX: r.x + x, clientY: r.y + y, pointerId: 1 });
+    go("down", 10, 10); go("move", 110, 60); go("up");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Enregistrer").click();
+  })()`);
+  const file = await until("fichier", () => js(CAP, `document.querySelector("[role=status]").textContent.split("Enregistrée : ")[1]`));
+  const png = readFileSync(file);
+  assert.ok(png.readUInt32BE(16) < 200 && png.readUInt32BE(20) < 100, "recadrée");
+  assert.equal(await js(CAP, `fetch("/capture-image?x").then((r) => r.status)`), 403);
+  await act("fermer-actif"); await act("fermer-actif");
 });
 await check("un site ne peut ni lire ni piloter l’interface", async () => {
   await act("nouveau");

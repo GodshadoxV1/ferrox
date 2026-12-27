@@ -74,6 +74,7 @@ pub fn icon(name: &str) -> String {
         "exit" => "M6.500 3H3v10h3.500M10 5l3 3-3 3M13 8H6.500",
         "min" => "M3 8h10",
         "lecture" => "M5 3v10l8-5z",
+        "play" => "M5 3.5v9l7.500-4.500z",
         "pause" => "M5.5 3.5v9M10.5 3.5v9",
         "stop" => "M4 4h8v8H4z",
         "tasse" => "M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM11 7h1a1.500 1.500 0 0 1 0 3.500h-1M5.500 2v2M8.500 2v2",
@@ -212,7 +213,7 @@ pub fn classes(config: &Config, view: &str) -> String {
     out
 }
 
-pub const PAGES: [(&str, &str); 11] = [
+pub const PAGES: [(&str, &str); 12] = [
     ("newtab", "Nouvel onglet"),
     ("settings", "Réglages"),
     ("history", "Historique"),
@@ -221,6 +222,7 @@ pub const PAGES: [(&str, &str); 11] = [
     ("passwords", "Mots de passe"),
     ("tableau", "Tableau de bord"),
     ("notes", "Notes"),
+    ("capture", "Capture"),
     ("welcome", "Bienvenue"),
     ("focus", "Concentration"),
     ("error", "Page indisponible"),
@@ -255,6 +257,7 @@ pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str) -> 
     let extra = match view {
         "newtab" => include_str!("../assets/accueil.js"),
         "haut" => include_str!("../assets/ambiance.js"),
+        "capture" => include_str!("../assets/capture.js"),
         _ => "",
     };
     Some(format!(
@@ -448,7 +451,7 @@ pub fn tab_column(tabs: &[&TabInfo], active: u32, groups: &[Group], spaces: &[Sp
 }
 
 /// Boutons proposés pour la barre d'outils : action, icône, libellé.
-pub const TOOLS: [(&str, &str, &str); 20] = [
+pub const TOOLS: [(&str, &str, &str); 22] = [
     ("precedent", "back", "Page précédente"),
     ("suivant", "forward", "Page suivante"),
     ("recharger", "reload", "Recharger"),
@@ -467,6 +470,8 @@ pub const TOOLS: [(&str, &str, &str); 20] = [
     ("onglets-cote", "module", "Onglets en haut ou sur le côté"),
     ("imprimer", "print", "Imprimer"),
     ("menu-extensions", "puzzle", "Extensions"),
+    ("menu-lecteurs", "play", "Lecteurs : musique et vidéos ouvertes"),
+    ("capture", "image", "Capturer la page"),
     ("menu-panneaux", "panneau", "Panneau : notes et sites épinglés"),
     ("menu", "menu", "Menu"),
 ];
@@ -724,6 +729,9 @@ pub fn menu(config: &Config, closed: bool) -> Menu {
         ("page:passwords", "cle", "Mots de passe"),
         ("", "", ""),
         ("bande-trouver", "find", "Rechercher dans la page"),
+        ("capture", "image", "Capturer ce qui est affiché"),
+        ("capture-page", "image", "Capturer toute la page"),
+        ("menu-lecteurs", "play", "Lecteurs ouverts…"),
         ("imprimer", "print", "Imprimer"),
         ("zoom-plus", "zoom", "Agrandir la page"),
         ("zoom-moins", "zoom", "Réduire la page"),
@@ -871,6 +879,40 @@ pub fn panel_menu(panels: &[Link], shown: Option<&str>, here: &str) -> Menu {
             menu.row("panneau-onglet", "tab", "En faire un onglet", "", "");
             menu.row("panneau-moins", "poubelle", "Retirer de cette liste", "", "");
         }
+    }
+    menu
+}
+
+/// Lecteur trouvé dans une page. Tout y vient du site.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Player {
+    #[serde(skip)]
+    pub id: u32,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub time: f64,
+    pub total: f64,
+    pub video: bool,
+}
+
+pub fn player_menu(players: &[Player]) -> Menu {
+    let mut menu = Menu::new();
+    let clock = |t: f64| format!("{}:{:02}", t as u64 / 60, t as u64 % 60);
+    for player in players {
+        let id = format!(r#"data-id="{}""#, player.id);
+        let label = if player.artist.is_empty() { player.title.clone() } else { format!("{}, {}", player.title, player.artist) };
+        let time = if player.total > 0.0 { format!("{} / {}", clock(player.time), clock(player.total)) } else { String::new() };
+        menu.row("lecteur-jouer", if player.playing { "pause" } else { "play" }, &label, &id, &time);
+        if player.video {
+            menu.row("lecteur-image", "max", "Petite fenêtre au-dessus des autres", &id, "");
+        }
+        menu.row("lecteur-voir", "tab", "Aller à cette page", &id, "");
+        menu.sep();
+    }
+    if players.is_empty() {
+        menu.row("", "note", "Rien à écouter ni à regarder", "disabled", "");
     }
     menu
 }
@@ -1156,6 +1198,7 @@ mod tests {
             .html,
             panel_menu(&[Link { url: EVIL.into(), title: EVIL.into(), ..Link::default() }], Some(EVIL), EVIL).html,
             notes(EVIL),
+            player_menu(&[Player { title: EVIL.into(), artist: EVIL.into(), video: true, ..Player::default() }]).html,
             extension_menu(&[evil_extension()], None).html,
             profile_menu(&[Profile { id: 1, name: EVIL.into(), open: true }], 0).html,
             permission_band(EVIL, EVIL),
