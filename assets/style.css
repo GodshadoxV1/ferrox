@@ -408,3 +408,11 @@ p.alerte { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent); 
 .processus :is(th, td):nth-child(2) { width: 130px; }
 .processus :is(th, td):nth-child(n + 3) { width: 104px; text-align: right; }
 .processus :is(th, td):last-child { width: 46px; }
+
+/* Panneau du site --------------------------------------------------------- */
+.site { display: flex; align-items: center; gap: 5px; height: 24px; margin-left: 4px; padding: 0 7px; border-radius: 99px; color: inherit; }
+.site:hover { background: var(--survol); }
+.site small { font-variant-numeric: tabular-nums; }
+.ligne-texte { height: 26px; line-height: 26px; margin: 0; padding: 0 12px; font-size: 12.5px; }
+.ligne-texte small { color: var(--doux); }
+.retrait { padding-left: 12px; color: var(--doux); }

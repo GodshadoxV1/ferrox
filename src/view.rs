@@ -5,6 +5,7 @@ use crate::{
     focus::Phase,
     keys, modules,
     nav::{self, Suggestion},
+    shield::{self, Counts},
     store::{Config, Group, Link, Space, Store, luminance},
     vault::Login,
 };
@@ -90,6 +91,7 @@ pub fn icon(name: &str) -> String {
         "info" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 7.500v3.500M8 5v.1",
         "oeil" => "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "batterie" => "M2.500 5h9.500v6H2.500ZM14 7v2",
+        "poubelle" => "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500M7 7v3.500M9 7v3.500",
         "cible" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "coeur" => {
             "M8 13.500C2 9.500 2 6.500 3.200 4.800 4.600 3 7 3.300 8 5.300c1-2 3.400-2.300 4.800-.5C14 6.500 14 9.500 8 13.500"
@@ -499,7 +501,7 @@ pub fn toolbar(config: &Config, t: &TabInfo, bar: &Bar, before: bool) -> String 
     out
 }
 
-pub fn security(t: &TabInfo) -> String {
+pub fn security(t: &TabInfo, blocked: u32) -> String {
     let (class, name, text) = if t.private {
         ("etat", "mask", "Privé")
     } else if t.url.starts_with("https://") {
@@ -509,7 +511,14 @@ pub fn security(t: &TabInfo) -> String {
     } else {
         ("etat", "search", "")
     };
-    format!(r#"<span class="{class}" style="padding:0">{}{text}</span>"#, icon(name))
+    let inside = format!(r#"<span class="{class}" style="padding:0">{}{text}</span>"#, icon(name));
+    if !t.url.starts_with("http") {
+        return inside;
+    }
+    let count = if blocked > 0 { format!("<small>{blocked}</small>") } else { String::new() };
+    format!(
+        r#"<button class="site" data-a="menu-site" title="Ce site : protections, autorisations et règles" aria-label="Ce site">{inside}{count}</button>"#
+    )
 }
 
 pub fn star(on: bool) -> String {
@@ -551,7 +560,7 @@ pub fn find_band() -> String {
 
 pub fn permission_band(origin: &str, wants: &str) -> String {
     format!(
-        r#"<p class="coupe"><b>{}</b> demande : {}</p><button class="btn" data-a="bande-non">Bloquer</button><button class="btn fort" data-a="bande-oui">Autoriser</button>"#,
+        r#"<p class="coupe"><b>{}</b> demande : {}</p><button class="btn" data-a="bande-non">Bloquer</button><button class="btn" data-a="bande-une-fois">Cette fois</button><button class="btn fort" data-a="bande-oui">Autoriser</button>"#,
         esc(nav::host(origin)),
         esc(wants),
     )
@@ -636,6 +645,57 @@ impl Menu {
         );
         self.height += 42;
     }
+}
+
+/// Panneau du cadenas : ce que Ferrox sait du site affiché, et ses règles.
+pub fn site_menu(t: &TabInfo, config: &Config, blocked: &Counts) -> Menu {
+    let mut menu = Menu::new();
+    let site = shield::site(&t.url);
+    let rule = config.rules.get(site).cloned().unwrap_or_default();
+    let mut text = |line: String| {
+        _ = write!(menu.html, r#"<p class="ligne-texte coupe">{line}</p>"#);
+        menu.height += 26;
+    };
+    text(format!("<b>{}</b>", esc(site)));
+    text(if t.url.starts_with("https://") { "Connexion chiffrée." } else { "Connexion non chiffrée : tout peut être lu en chemin." }.into());
+    let total: u32 = blocked.values().sum();
+    text(match (config.block_trackers, rule.free, total) {
+        (false, ..) => "Le blocage des traqueurs est coupé.".into(),
+        (_, true, _) => "Rien n’est bloqué ici, à votre demande.".into(),
+        (_, _, 0) => "Aucun traqueur connu sur cette page.".into(),
+        _ => format!("{total} requêtes de traqueurs bloquées :"),
+    });
+    let mut list: Vec<(&String, &u32)> = blocked.iter().collect();
+    list.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
+    for (domain, count) in list.iter().take(6) {
+        text(format!(r#"<span class="retrait">{}</span> <small>{count}</small>"#, esc(domain)));
+    }
+    if list.len() > 6 {
+        text(format!(r#"<span class="retrait">et {} autres</span>"#, list.len() - 6));
+    }
+    menu.sep();
+    if config.block_trackers {
+        let label = if rule.free { "Bloquer de nouveau les traqueurs ici" } else { "Ne rien bloquer sur ce site" };
+        menu.row("site-regle", "bouclier", label, r#"data-v="libre""#, "");
+    }
+    if !t.private {
+        let (label, image) = if rule.mute { ("Rendre le son à ce site", "son") } else { ("Toujours muet sur ce site", "muet") };
+        menu.row("site-regle", image, label, r#"data-v="muet""#, "");
+        let label = if rule.awake { "Permettre sa mise en veille" } else { "Ne jamais le mettre en veille" };
+        menu.row("site-regle", "lune", label, r#"data-v="eveil""#, "");
+        let label = if rule.folder.is_empty() { "Dossier de ses téléchargements…" } else { "Ne plus ranger ses fichiers à part" };
+        menu.row("site-dossier", "down", label, "", "");
+        let origins = ["https://", "https://www.", "http://", "http://www."].map(|p| format!("{p}{site}"));
+        for (origin, answers) in origins.iter().filter_map(|o| Some((o, config.sites.get(o)?))) {
+            for (name, yes) in answers {
+                let label = format!("{} : {name}. Oublier", if *yes { "Autorisé" } else { "Refusé" });
+                menu.row("site-oubli", "x", &label, &format!(r#"data-v="{}""#, esc(origin)), "");
+            }
+        }
+    }
+    menu.sep();
+    menu.row("site-effacer", "poubelle", "Effacer ses cookies et ses données", "", "");
+    menu
 }
 
 /// `closed` : un onglet fermé peut être rouvert.
@@ -940,6 +1000,9 @@ mod tests {
         let login = Login { id: 1, site: EVIL.into(), user: EVIL.into(), password: EVIL.into(), ..Login::default() };
         store.config.walls =
             vec![crate::store::Wall { id: "1".into(), name: EVIL.into(), album: EVIL.into(), ..Default::default() }];
+        store.config.rules = [(EVIL.into(), shield::Rule { folder: EVIL.into(), ..Default::default() })].into();
+        store.config.list_url = EVIL.into();
+        store.shield.entry(0).or_default().insert(EVIL.into(), 3);
         store.config.sites = [(EVIL.into(), [(EVIL.into(), true)].into())].into();
         store.config.widgets = crate::widgets::KINDS
             .iter()
@@ -976,6 +1039,12 @@ mod tests {
             suggestions(&nav::suggest(&store, EVIL, from_ref(&tab), &[(1, EVIL.into())]), None),
             suggestions(&nav::suggest(&store, &format!("> {}", &EVIL[1..4]), from_ref(&tab), &[(1, EVIL.into())]), None),
             engine_band(EVIL),
+            site_menu(
+                &TabInfo { url: format!("https://{EVIL}"), ..TabInfo::default() },
+                &store.config,
+                &[(EVIL.to_owned(), 2)].into(),
+            )
+            .html,
             permission_band(EVIL, EVIL),
             auth_band(EVIL),
             crate::widgets::page(&store, &live, false),

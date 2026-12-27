@@ -101,6 +101,8 @@ pub enum Ev {
     Weather(String, Weather),
     /// Nouvelle mesure de la mémoire et du processeur.
     Pulse,
+    /// Des traqueurs viennent d'être bloqués.
+    Tally,
     Timer,
     Quiet,
     Prefs,
@@ -156,7 +158,7 @@ wrap_completion_callback! {
 }
 
 /// Émet un événement plus tard.
-fn later(event: Ev, milliseconds: u64) {
+pub fn later(event: Ev, milliseconds: u64) {
     let event = Arc::new(Mutex::new(Some(event)));
     post_delayed_task(ThreadId::UI, Some(&mut Later::new(event)), milliseconds as i64);
 }
@@ -188,6 +190,7 @@ pub fn start() {
             eprintln!("Copie du jour impossible : {error}");
         }
     });
+    thread::spawn(|| shield::load_list(data_dir()));
     *START.lock().unwrap_or_else(PoisonError::into_inner) = Some(store);
 }
 
@@ -360,6 +363,8 @@ enum Shown {
     Spaces,
     Tab(u32),
     Group(u32),
+    /// Site affiché : protections et règles.
+    Site,
     /// Comptes à choisir pour remplir un formulaire.
     Logins(String),
 }
@@ -450,10 +455,18 @@ pub(crate) struct App {
     clock: (Option<i64>, Option<u32>),
     /// Processus de Chromium à la dernière mesure, et taille de son cache.
     processes: Vec<diag::Process>,
+    /// Traqueurs bloqués sur la page de chaque onglet.
+    blocked: HashMap<u32, shield::Counts>,
+    /// Origines autorisées pour cette fois : onglet, site.
+    once: Vec<(u32, String)>,
+    list_query: Option<Urlrequest>,
+    list_said: String,
     cache: Option<u64>,
     pulsing: bool,
     /// Présent seulement pendant qu'une page montre les mesures.
     manager: Option<TaskManager>,
+    /// Site dont on choisit le dossier.
+    rule_site: String,
     toast: String,
     toasts: u32,
     /// Genre de fichiers et recherche de la page des téléchargements.
@@ -523,9 +536,14 @@ impl App {
             goal: None,
             clock: (None, None),
             processes: Vec::new(),
+            blocked: HashMap::new(),
+            once: Vec::new(),
+            list_query: None,
+            list_said: String::new(),
             cache: None,
             pulsing: false,
             manager: None,
+            rule_site: String::new(),
             toast: String::new(),
             toasts: 0,
             dl_view: Default::default(),
@@ -566,6 +584,9 @@ impl App {
                 let frameless = !self.store.config.native_frame;
                 window_create_top_level(Some(&mut MainWindow::new(frameless)));
                 later(Ev::Tick, 60_000);
+                for origin in std::mem::take(&mut self.store.config.once) {
+                    self.unset_site(&origin);
+                }
                 self.apply_prefs();
                 self.timer(); // une séance a pu finir pendant que Ferrox était fermé
             }
@@ -754,9 +775,12 @@ impl App {
                 self.turn_wall();
                 self.ask_weather();
                 self.spend();
+                self.tally();
+                self.fetch_list(false);
                 later(Ev::Tick, 60_000);
             }
             Ev::Idle(id) => self.sleep(id),
+            Ev::Tally => self.tally(),
             Ev::Pulse => {
                 self.pulsing = false;
                 self.pulse();
@@ -773,7 +797,8 @@ impl App {
 
     /// Retient la réponse, sauf pour un partage d'écran, à redemander chaque fois.
     fn remember_answer(&mut self, tab: u32, origin: &str, wants: String, yes: bool) {
-        if self.tab(tab).is_some_and(|t| !t.info.private) && !wants.contains("écran") && !wants.contains("son de") {
+        let once = self.once.iter().any(|(t, o)| *t == tab && o == origin);
+        if !once && self.tab(tab).is_some_and(|t| !t.info.private) && !wants.contains("écran") && !wants.contains("son de") {
             self.store.config.sites.entry(origin.trim_end_matches('/').into()).or_default().insert(wants, yes);
             self.save_soon();
         }
@@ -1080,6 +1105,9 @@ impl App {
         let tab = self.tabs.remove(index);
         self.detach(&tab);
         self.bands.retain(|b| b.tab() != id);
+        self.tally();
+        self.blocked.remove(&id);
+        self.end_once(id, "");
         if !tab.info.private && !tab.info.url.is_empty() && tab.info.url != NEWTAB && !self.leaving {
             let closed = &mut self.store.session.closed;
             closed.push(Closed {
@@ -1175,7 +1203,8 @@ impl App {
         }
         let active = self.active;
         let idle = |t: &&mut Tab| {
-            t.info.id != active && !t.info.loading && !t.capture && !t.info.private && t.used.elapsed() >= limit
+            let awake = self.store.config.rules.get(shield::site(&t.info.url)).is_some_and(|r| r.awake);
+            t.info.id != active && !t.info.loading && !t.capture && !t.info.private && !awake && t.used.elapsed() >= limit
         };
         for tab in self.tabs.iter_mut().filter(idle) {
             let Some(host) = tab.browser.as_ref().and_then(ImplBrowser::host) else { continue };
@@ -1228,6 +1257,8 @@ impl App {
     }
 
     fn address(&mut self, id: u32, url: String) {
+        self.tally();
+        self.blocked.remove(&id);
         let Some(tab) = self.tab(id) else { return };
         if url.starts_with("ferrox://error") {
             // L'adresse qui a échoué reste affichée, pour pouvoir la corriger.
@@ -1249,6 +1280,14 @@ impl App {
         tab.plain = None;
         tab.info.url.clone_from(&url);
         let private = tab.info.private;
+        let mute = CONFIG.read().expect("réglages").rules.get(shield::site(&url)).is_some_and(|r| r.mute);
+        if mute && !private && !tab.info.muted {
+            tab.info.muted = true;
+            if let Some(host) = tab.browser.as_ref().and_then(ImplBrowser::host) {
+                host.set_audio_muted(1);
+            }
+        }
+        self.end_once(id, &url);
         if !private && (url.starts_with("https://") || url.starts_with("http://")) {
             self.store.visit(&url);
         }
@@ -1321,7 +1360,7 @@ impl App {
         let mut top = vec![
             ("rangee", view::tab_row(config, &infos, self.active, &self.groups, &self.spaces, self.space)),
             ("nav", view::toolbar(config, current, &bar, true)),
-            ("etat", view::security(current)),
+            ("etat", view::security(current, self.blocked.get(&self.active).map_or(0, |c| c.values().sum()))),
             ("etoile", star),
             ("outils", view::toolbar(config, current, &bar, false)),
             ("favoris", view::bookmarks_bar(config, &self.store.bookmarks)),
@@ -1391,6 +1430,7 @@ impl App {
             engine_said: self.engine_said.clone(),
             copies: archive::copies(data_dir()),
             blocked: shield::BLOCKED.load(Relaxed),
+            list_said: self.list_said.clone(),
             capture: self.capture.clone(),
             editing: self.editing.clone(),
         }
@@ -1735,6 +1775,15 @@ impl App {
             "travail" => self.toggle_work(),
             "relancer" => self.relaunch(),
             "quitter" => self.quit(),
+            "bande-une-fois" => {
+                let origin = match self.band() {
+                    Some(Band::Permission(_, _, origin, ..) | Band::Media(_, origin, ..)) => origin.clone(),
+                    _ => return,
+                };
+                self.once.push((active, origin.clone()));
+                self.store.config.once.push(origin);
+                self.answer_band(true);
+            }
             "bande-oui" => self.answer_band(true),
             "bande-non" => self.answer_band(false),
             _ => {
@@ -1852,7 +1901,58 @@ impl App {
                     self.go(from, &url);
                 }
             }
-            "site-oubli" => self.forget_site(&msg.v),
+            "site-oubli" => {
+                self.forget_site(&msg.v);
+                self.close_popup();
+            }
+            "liste-lire" => self.fetch_list(true),
+            "liste-moins" => {
+                _ = std::fs::remove_file(data_dir().join(shield::LIST));
+                shield::load_list(data_dir());
+                self.store.config.list_url.clear();
+                self.list_said.clear();
+                self.save_soon();
+                self.render_settings();
+            }
+            "regle-moins" => {
+                self.store.config.rules.remove(&msg.v);
+                self.restyle();
+                self.render_settings();
+            }
+            "site-regle" | "site-dossier" | "site-effacer" => {
+                let Some(url) = self.current().map(|t| t.info.url.clone()) else { return };
+                let site = shield::site(&url).to_owned();
+                if msg.a == "site-effacer" {
+                    self.close_popup();
+                    return self.clear_site(&url);
+                }
+                let rule = self.store.config.rules.entry(site.clone()).or_default();
+                match msg.v.as_str() {
+                    "libre" => rule.free = !rule.free,
+                    "muet" => rule.mute = !rule.mute,
+                    "eveil" => rule.awake = !rule.awake,
+                    _ if !rule.folder.is_empty() => rule.folder.clear(),
+                    _ => {
+                        self.close_popup();
+                        self.rule_site = site;
+                        return self.pick("site", FileDialogMode::OPEN_FOLDER, "Dossier pour ce site", "");
+                    }
+                }
+                let (mute, free) = (rule.mute, msg.v == "libre");
+                self.store.config.rules.retain(|_, rule| *rule != shield::Rule::default());
+                if let Some(host) = self.host().filter(|_| msg.v == "muet") {
+                    host.set_audio_muted(mute.into());
+                }
+                if let Some(tab) = self.current().filter(|_| msg.v == "muet") {
+                    tab.info.muted = mute;
+                }
+                self.close_popup();
+                self.restyle(); // le filtre lit une copie des réglages
+                self.render_settings();
+                if free {
+                    self.act("recharger");
+                }
+            }
             "remettre" => {
                 self.remember();
                 self.store.config.reset(&msg.v);
@@ -1988,6 +2088,7 @@ impl App {
                 self.store.history.clear();
                 self.store.session.closed.clear();
                 self.store.time.clear();
+                self.store.shield.clear();
                 if let Some(cookies) = cookie_manager_get_global_manager(None) {
                     cookies.delete_cookies(None, None, None);
                 }
@@ -2253,9 +2354,75 @@ impl App {
         self.render_settings();
     }
 
+    /// Range les blocages signalés par le fil réseau : par onglet, et dans le journal s'il n'est pas privé.
+    fn tally(&mut self) {
+        let pending = std::mem::take(&mut *shield::PENDING.lock().expect("blocages"));
+        for (id, counts) in pending {
+            if self.tabs.iter().any(|t| t.info.id == id && !t.info.private) {
+                self.store.stopped(self.today(), &counts);
+            }
+            let page = self.blocked.entry(id).or_default();
+            for (domain, count) in counts {
+                *page.entry(domain).or_default() += count;
+            }
+        }
+    }
+
+    /// L'onglet a quitté le site autorisé pour cette fois : Chromium doit redemander.
+    fn end_once(&mut self, tab: u32, url: &str) {
+        let left = |(t, origin): &(u32, String)| *t == tab && nav::host(origin) != nav::host(url);
+        let gone: Vec<String> = self.once.iter().filter(|o| left(o)).map(|o| o.1.clone()).collect();
+        self.once.retain(|o| !left(o));
+        for origin in gone {
+            if !self.once.iter().any(|o| o.1 == origin) {
+                self.store.config.once.retain(|o| *o != origin);
+                self.unset_site(&origin);
+            }
+        }
+    }
+
+    /// Relit la liste de blocage choisie, une fois par semaine ou à la demande.
+    fn fetch_list(&mut self, asked: bool) {
+        let config = &self.store.config;
+        let url = config.list_url.trim().to_owned();
+        if self.list_query.is_some() || url.is_empty() || !asked && now() < config.list_when + 7 * 86_400 {
+            return;
+        }
+        if !url.starts_with("https://") {
+            self.list_said = "Seule une adresse https est acceptée : une liste modifiée en chemin bloquerait n’importe quoi.".into();
+            return self.render_settings();
+        }
+        self.store.config.list_when = now();
+        self.list_said = "Lecture de la liste…".into();
+        self.list_query = net::get_up_to(&url, shield::MAX_LIST, |body| {
+            // Lecture et écriture ici, sur le fil de la requête : une grande liste ne doit pas figer la fenêtre.
+            let count = shield::parse_list(&String::from_utf8_lossy(&body)).len();
+            let kept = count > 0 && crate::store::write_bytes(&data_dir().join(shield::LIST), &body).is_ok();
+            if kept {
+                shield::load_list(data_dir());
+            }
+            emit(Ev::Done(Box::new(move |app| {
+                app.list_query = None;
+                app.list_said = if kept {
+                    format!("{count} domaines bloqués en plus.")
+                } else {
+                    "Aucun domaine trouvé à cette adresse. La liste précédente reste en place.".into()
+                };
+                app.render_settings();
+            })));
+        });
+        self.render_settings();
+    }
+
     fn forget_site(&mut self, site: &str) {
-        use ContentSettingTypes as T;
         self.store.config.sites.remove(site);
+        self.unset_site(site);
+        self.save_soon();
+        self.render_settings();
+    }
+
+    fn unset_site(&self, site: &str) {
+        use ContentSettingTypes as T;
         // Chromium garde aussi la réponse de son côté.
         if let Some(context) = request_context_get_global_context() {
             for kind in
@@ -2265,8 +2432,6 @@ impl App {
                 context.set_content_setting(Some(&url), Some(&url), kind, ContentSettingValues::DEFAULT);
             }
         }
-        self.save_soon();
-        self.render_settings();
     }
 
     fn keep_engine(&mut self, text: &str) -> Result<(), &'static str> {
@@ -2353,6 +2518,10 @@ impl App {
             "languages" => config.languages = value.trim().into(),
             "focus_sites" => config.focus_sites = value.chars().take(10_000).collect(),
             "wall_every" => config.wall_every = value.into(),
+            "wipe_history" => config.wipe_history = on,
+            "wipe_data" => config.wipe_data = on,
+            "sort_downloads" => config.sort_downloads = on,
+            "list_url" => config.list_url = value.trim().chars().take(500).collect(),
             "wall_from" => config.wall_from = value.into(),
             "wall_random" => config.wall_random = on,
             "wall_shrink" => config.wall_shrink = on,

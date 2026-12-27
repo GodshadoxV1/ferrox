@@ -468,6 +468,20 @@ await check("retire les traqueurs connus, laisse passer le reste", async () => {
   await until("page", async () => (await tabs()).includes("Formulaire"));
   const load = (url) => js(base + "/form", `new Promise((r) => { const s = new Image(); s.onload = () => r("passe"); s.onerror = () => r("bloqué"); s.src = ${JSON.stringify(url)}; setTimeout(() => r("attente"), 4000); })`);
   assert.equal(await load("https://www.google-analytics.com/collect?v=1"), "bloqué");
+  // Panneau du cadenas : ce qui a été bloqué, puis les données du site.
+  await js(base + "/form", `document.cookie = "a=1"; localStorage.b = 2`);
+  await until("compteur du site", () => top(`document.querySelector(".site small")?.textContent === "1"`));
+  await click(TOP, ".site");
+  await until("panneau", () => js("ferrox://pop", `/google-analytics\\.com/.test(document.body.textContent) && !!document.querySelector('[data-a="site-effacer"]')`));
+  await click("ferrox://pop", '[data-a="site-effacer"]');
+  await until("données effacées", () => js(base + "/form", `document.cookie === "" && localStorage.length === 0`));
+  await click(TOP, ".site");
+  await until("panneau", () => js("ferrox://pop", `!!document.querySelector('[data-v="muet"]')`));
+  await click("ferrox://pop", '[data-v="muet"]');
+  await until("muet", async () => /"mute":true/.test(readFileSync(join(data, "reglages.json"), "utf8")));
+  await click(TOP, ".site");
+  await until("panneau", () => js("ferrox://pop", `/Rendre le son/.test(document.body.textContent)`));
+  await click("ferrox://pop", '[data-v="muet"]');
   await act("fermer-actif");
   await js(SET, "location.reload()").catch(() => {});
   await until("compteur", () => js(SET, `/bloquées[^0-9]*[1-9]/.test(document.querySelector('[data-nom="confidentialite"]').textContent)`));
@@ -542,9 +556,13 @@ await check("un second lancement ouvre un onglet dans la fenêtre existante", as
   await until("onglet", async () => (await tabs()).length === count + 1);
   child = first;
 });
-await check("quitte encore proprement", async () => {
+await check("quitte encore proprement, en effaçant ce qui a été demandé", async () => {
+  await until("historique écrit", () => /form/.test(readFileSync(join(data, "historique.json"), "utf8")));
+  for (const key of ["wipe_history", "wipe_data"]) await act("regler:" + key, { v: "true" });
   await act("quitter").catch(() => {}); // le navigateur peut mourir avant de répondre
   assert.equal(await Promise.race([child.done, sleep(8000).then(() => "bloqué")]), 0);
+  for (const name of ["historique.json", "Chromium/Default/Cookies", "Chromium/Default/Local Storage"]) assert.ok(!existsSync(join(data, name)), name);
+  assert.ok(existsSync(join(data, "favoris.json")));
 });
 child.kill(); site.close();
 const failed = checks.filter((c) => !c[0]).length;

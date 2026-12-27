@@ -12,11 +12,15 @@ impl App {
     pub(super) fn tab_message(&mut self, browser: i32, msg: &Msg) -> bool {
         let id = msg.id;
         match msg.a.as_str() {
-            "menu" | "menu-espaces" | "menu-onglet" | "menu-groupe" => {
+            "menu" | "menu-espaces" | "menu-site" | "menu-onglet" | "menu-groupe" => {
                 let shown = match msg.a.as_str() {
                     "menu" => Shown::Main,
                     "menu-espaces" => Shown::Spaces,
                     "menu-onglet" => Shown::Tab(id),
+                    "menu-site" => {
+                        self.tally();
+                        Shown::Site
+                    }
                     _ => Shown::Group(id),
                 };
                 let from_menu = self.pop.browser.as_ref().is_some_and(|b| b.identifier() == browser);
@@ -30,6 +34,7 @@ impl App {
                 let below = self.side.browser.as_ref().is_some_and(|b| b.identifier() == browser);
                 let (x, y) = match (from_menu, &self.shown) {
                     (true, _) => self.menu_at, // sous-menu : à la place du menu ouvert
+                    (_, Shown::Site) => (msg.x - 60, msg.y + 4),
                     (_, Shown::Main) => (msg.x - width, msg.y + 4),
                     // Les coordonnées viennent d'une vue posée sous la barre du haut.
                     _ => {
@@ -167,6 +172,13 @@ impl App {
                 let tab = self.tabs.iter().find(|t| t.info.id == *id);
                 tab.map(|t| view::tab_menu(&t.info, &self.groups, &self.spaces)).unwrap_or_default()
             }
+            Shown::Site => match self.tabs.iter().find(|t| t.info.id == self.active) {
+                Some(tab) => {
+                    let none = Default::default();
+                    view::site_menu(&tab.info, &self.store.config, self.blocked.get(&self.active).unwrap_or(&none))
+                }
+                None => Menu::default(),
+            },
             Shown::Logins(html) => Menu { html: html.clone(), height: 0 },
             Shown::Group(id) => self.groups.iter().find(|g| g.id == *id).map(view::group_menu).unwrap_or_default(),
         }

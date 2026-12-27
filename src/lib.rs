@@ -128,6 +128,10 @@ pub fn run(args: &Args, sandbox_info: *mut u8) -> i32 {
     run_message_loop();
     app::drop_app();
     shutdown();
+    {
+        let config = scheme::CONFIG.read().expect("réglages");
+        shield::wipe(store::data_dir(), config.wipe_history, config.wipe_data);
+    }
     app::relaunch_if_asked();
     0
 }

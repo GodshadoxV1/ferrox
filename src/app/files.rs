@@ -327,6 +327,26 @@ impl App {
         true
     }
 
+    /// Cookies, stockage et cache d'un site. Ses onglets ouverts sont rechargés : ils garderaient l'ancien état.
+    pub(super) fn clear_site(&mut self, url: &str) {
+        let site = crate::shield::site(url).to_owned();
+        let context = match self.current().is_some_and(|t| t.info.private) {
+            true => self.private.clone(),
+            false => request_context_get_global_context(),
+        };
+        if let Some(cookies) = context.and_then(|c| c.cookie_manager(None)) {
+            cookies.visit_all_cookies(Some(&mut crate::handlers::Forget::new(site.clone())));
+        }
+        if let (Some(host), Some(mut params)) = (self.host(), dictionary_value_create()) {
+            let origin = url.split('/').take(3).collect::<Vec<_>>().join("/");
+            params.set_string(Some(&"origin".into()), Some(&origin.as_str().into()));
+            params.set_string(Some(&"storageTypes".into()), Some(&"all".into()));
+            host.execute_dev_tools_method(0, Some(&"Storage.clearDataForOrigin".into()), Some(&mut params));
+        }
+        self.act("recharger");
+        self.say("poubelle", &format!("Données de {site} effacées."), None);
+    }
+
     /// Raccourci tapé, ou rien si l'utilisateur renonce.
     pub(super) fn key(&mut self, combo: String) {
         *crate::handlers::CAPTURE.lock().expect("raccourci") = false;
@@ -338,7 +358,7 @@ impl App {
         self.render_settings();
     }
 
-    fn pick(&self, purpose: &'static str, mode: FileDialogMode, title: &str, name: &str) {
+    pub(super) fn pick(&self, purpose: &'static str, mode: FileDialogMode, title: &str, name: &str) {
         if let Some(host) = self.host() {
             let name =
                 if name.is_empty() { String::new() } else { downloads_dir().join(name).to_string_lossy().into_owned() };
@@ -356,6 +376,12 @@ impl App {
         match purpose {
             "dossier" => {
                 self.store.config.download_dir = path.to_string_lossy().into_owned();
+                self.restyle();
+                self.render_settings();
+            }
+            "site" => {
+                let site = std::mem::take(&mut self.rule_site);
+                self.store.config.rules.entry(site).or_default().folder = path.to_string_lossy().into_owned();
                 self.restyle();
                 self.render_settings();
             }

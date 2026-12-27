@@ -2,7 +2,7 @@
 //! ([`Ev`]) que la boucle de `app` traite un par un, sans réentrance possible.
 
 use crate::{
-    app::{Ev, FIRST_TAB, Offer, SIDE, SIDE_W, TOP, TOP_H, closed_now, emit, pump},
+    app::{Ev, FIRST_TAB, Offer, SIDE, SIDE_W, TOP, TOP_H, closed_now, emit, later, pump},
     keys,
     prism::Order,
     scheme::{CONFIG, text},
@@ -14,7 +14,7 @@ use crate::{
 use cef::{rc::*, *};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex,
         atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
@@ -238,7 +238,7 @@ wrap_request_handler! {
 
         fn resource_request_handler(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             is_navigation: i32,
@@ -252,10 +252,15 @@ wrap_request_handler! {
             if page {
                 return (url.starts_with("mailto:") || url.starts_with("tel:")).then(External::new);
             }
-            let blocked = self.id >= FIRST_TAB
-                && CONFIG.read().expect("réglages").block_trackers
-                && shield::is_tracker(&url, &text(&request.first_party_for_cookies()));
-            blocked.then(Blocked::new)
+            if self.id < FIRST_TAB {
+                return None;
+            }
+            let site = text(&request.first_party_for_cookies());
+            let config = CONFIG.read().expect("réglages");
+            if !config.block_trackers || config.rules.get(shield::site(&site)).is_some_and(|r| r.free) {
+                return None;
+            }
+            shield::tracker(&url, &site).map(|domain| Blocked::new(owner(self.id, browser), domain))
         }
 
         fn auth_credentials(
@@ -289,7 +294,7 @@ wrap_request_handler! {
 
 // Requête vers un traqueur : annulée avant de partir.
 wrap_resource_request_handler! {
-    struct Blocked;
+    struct Blocked { tab: u32, domain: String }
 
     impl ResourceRequestHandler {
         fn on_before_resource_load(
@@ -299,7 +304,9 @@ wrap_resource_request_handler! {
             _request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            shield::count();
+            if shield::count(self.tab, &self.domain) {
+                later(Ev::Tally, 500); // une page en bloque des dizaines d'un coup
+            }
             ReturnValue::CANCEL
         }
     }
@@ -338,9 +345,34 @@ fn agent() -> String {
     )
 }
 
-fn download_folder() -> PathBuf {
-    let chosen = PathBuf::from(&CONFIG.read().expect("réglages").download_dir);
-    if chosen.is_dir() { chosen } else { downloads_dir() }
+/// Dossier d'un fichier : celui choisi pour le site, sinon celui de Ferrox, puis un sous-dossier selon le type.
+fn download_folder(page: &str, name: &str) -> PathBuf {
+    let config = CONFIG.read().expect("réglages");
+    if let Some(rule) = config.rules.get(shield::site(page)).filter(|r| Path::new(&r.folder).is_dir()) {
+        return PathBuf::from(&rule.folder);
+    }
+    let chosen = PathBuf::from(&config.download_dir);
+    let folder = if chosen.is_dir() { chosen } else { downloads_dir() };
+    if !config.sort_downloads {
+        return folder;
+    }
+    let sorted = folder.join(crate::downloads::folder(Path::new(name)));
+    if std::fs::create_dir_all(&sorted).is_ok() { sorted } else { folder }
+}
+
+// Supprime les cookies d'un site et de ses sous-domaines.
+wrap_cookie_visitor! {
+    pub struct Forget { site: String }
+
+    impl CookieVisitor {
+        fn visit(&self, cookie: Option<&Cookie>, _count: i32, _total: i32, delete_cookie: Option<&mut i32>) -> i32 {
+            let domain = cookie.map(|c| c.domain.to_string()).unwrap_or_default();
+            if let Some(delete) = delete_cookie {
+                *delete = shield::belongs(&domain, &self.site).into();
+            }
+            1
+        }
+    }
 }
 
 wrap_download_handler! {
@@ -364,7 +396,9 @@ wrap_download_handler! {
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
             let (Some(callback), Some(item)) = (callback, item) else { return 0 };
-            let path = unique_path(&download_folder(), &string(suggested_name));
+            let page = browser.as_deref().and_then(ImplBrowser::main_frame).map(|f| text(&f.url())).unwrap_or_default();
+            let name = string(suggested_name);
+            let path = unique_path(&download_folder(&page, &name), &name);
             let (ask, prism) = {
                 let config = CONFIG.read().expect("réglages");
                 (config.ask_download, config.prism)
@@ -375,11 +409,10 @@ wrap_download_handler! {
                 direct.remove(&url) | direct.remove(&last)
             };
             if prism && !direct && url.starts_with("http") && last.starts_with("http") {
-                let page = browser.as_deref().and_then(ImplBrowser::main_frame).map(|f| text(&f.url())).unwrap_or_default();
                 let order = Order {
                     url,
                     final_url: last,
-                    name: string(suggested_name), // sans « (1) » : Prism a son propre dossier
+                    name, // sans « (1) » : Prism a son propre dossier
                     referrer: if page.starts_with("http") { page } else { String::new() },
                     cookies: String::new(),
                     agent: agent(),

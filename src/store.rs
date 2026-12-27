@@ -3,6 +3,7 @@
 use crate::{
     focus::Focus,
     homes, keys, modules,
+    shield::{Counts, Rule},
     widgets::{self, Layout, Widget},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -247,6 +248,18 @@ pub struct Config {
     pub do_not_track: bool,
     /// Réponses retenues : site → permission → autorisée.
     pub sites: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Règles par site : voir [`crate::shield::Rule`].
+    pub rules: BTreeMap<String, Rule>,
+    /// Sites autorisés « cette fois » : Chromium doit l'oublier, même après un arrêt brutal.
+    pub once: Vec<String>,
+    /// Effacer à la fermeture : ce qui raconte la navigation, et les données des sites.
+    pub wipe_history: bool,
+    pub wipe_data: bool,
+    /// Liste de domaines à bloquer en plus, et date de sa dernière lecture.
+    pub list_url: String,
+    pub list_when: u64,
+    /// Ranger les fichiers reçus dans Images, Vidéos, Documents…
+    pub sort_downloads: bool,
     /// Extensions installées : dossier → activée.
     pub extensions: BTreeMap<String, bool>,
     /// L'assistant de démarrage a été vu ou passé.
@@ -367,6 +380,13 @@ impl Default for Config {
             https_only: false,
             do_not_track: false,
             sites: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            once: Vec::new(),
+            wipe_history: false,
+            wipe_data: false,
+            list_url: String::new(),
+            list_when: 0,
+            sort_downloads: false,
             extensions: BTreeMap::new(),
             welcomed: false,
             engine_seen: 0,
@@ -673,6 +693,8 @@ pub struct Store {
     pub downloads: Vec<Fetched>,
     /// Minutes par site, jour par jour (jours depuis 1970) ; tenu seulement si le widget « Temps passé » existe.
     pub time: BTreeMap<u32, BTreeMap<String, u32>>,
+    /// Traqueurs arrêtés, jour par jour. Rien n'y dit sur quel site.
+    pub shield: BTreeMap<u32, Counts>,
 }
 
 /// Téléchargement terminé ou échoué, gardé d'une fois sur l'autre.
@@ -717,6 +739,7 @@ impl Store {
             focus: read(&dir.join("productivite.json")),
             downloads: read(&dir.join("telechargements.json")),
             time: read(&dir.join("temps.json")),
+            shield: read(&dir.join("protections.json")),
         }
     }
 
@@ -730,6 +753,7 @@ impl Store {
             ("telechargements.json", serde_json::to_vec(&self.downloads)?),
             ("session.json", serde_json::to_vec(&self.session)?),
             ("temps.json", serde_json::to_vec(&self.time)?),
+            ("protections.json", serde_json::to_vec(&self.shield)?),
         ];
         for (name, data) in files {
             self.writer.send(&self.dir, name, data);
@@ -746,6 +770,15 @@ impl Store {
     pub fn spend(&mut self, day: u32, site: &str) {
         *self.time.entry(day).or_default().entry(site.into()).or_default() += 1;
         self.time.retain(|d, _| *d + 7 > day);
+    }
+
+    /// Ajoute des blocages au journal ; trente jours sont gardés.
+    pub fn stopped(&mut self, day: u32, counts: &Counts) {
+        let today = self.shield.entry(day).or_default();
+        for (domain, count) in counts {
+            *today.entry(domain.clone()).or_default() += count;
+        }
+        self.shield.retain(|d, _| *d + 30 > day);
     }
 
     pub fn visit(&mut self, url: &str) {

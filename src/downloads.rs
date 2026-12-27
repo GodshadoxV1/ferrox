@@ -83,6 +83,11 @@ pub fn kind(path: &Path) -> &'static (&'static str, &'static str, &'static [&'st
     KINDS.iter().find(|k| k.2.contains(&extension.as_str())).unwrap_or(&KINDS[6])
 }
 
+/// Sous-dossier où ranger un fichier.
+pub fn folder(path: &Path) -> &'static str {
+    kind(path).1
+}
+
 fn name(path: &Path, url: &str) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if name.is_empty() { nav::short(url).into() } else { name }

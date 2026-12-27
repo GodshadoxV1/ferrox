@@ -89,7 +89,7 @@ pub fn extract_extension(from: &Path, to: &Path, max: u64) -> Result<(), String>
 
 // ---------------------------------------------------------------- sauvegarde
 
-const DATA: [&str; 7] = [
+const DATA: [&str; 8] = [
     "reglages.json",
     "favoris.json",
     "productivite.json",
@@ -97,9 +97,10 @@ const DATA: [&str; 7] = [
     "historique.json",
     "telechargements.json",
     "temps.json",
+    "protections.json",
 ];
 /// Ce qui raconte la navigation : absent d'une sauvegarde faite sans l'historique.
-const TRACES: [&str; 3] = ["historique.json", "telechargements.json", "temps.json"];
+const TRACES: [&str; 4] = ["historique.json", "telechargements.json", "temps.json", "protections.json"];
 /// Bibliothèques de fichiers, jointes telles quelles.
 const FOLDERS: [&str; 3] = ["fonds", "sons", "extensions"];
 

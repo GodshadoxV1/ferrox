@@ -13,7 +13,7 @@ use crate::{
     view::{BRAND, TOOLS, esc, icon, page_head},
     widgets::{self, Field, KINDS, PRESETS, Widget},
 };
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 
 /// Ce que les réglages montrent et qui n'est pas dans les réglages.
 #[derive(Default)]
@@ -29,6 +29,7 @@ pub struct Facts {
     /// Copies automatiques : moment et nombre de favoris.
     pub copies: Vec<(u64, usize)>,
     pub blocked: u32,
+    pub list_said: String,
     /// Action dont on attend le nouveau raccourci.
     pub capture: String,
     /// Moteur en cours de modification.
@@ -668,6 +669,11 @@ fn downloads_section(config: &Config, facts: &Facts) -> String {
             ),
         ),
         setting("Demander où enregistrer chaque fichier", "", &check("ask_download", config.ask_download)),
+        setting(
+            "Ranger par type",
+            "Images, Vidéos, Musique, Documents… chacun dans son sous-dossier. Le dossier choisi pour un site, depuis le cadenas, passe avant.",
+            &check("sort_downloads", config.sort_downloads),
+        ),
     ];
     let state = match (config.prism, facts.prism) {
         (false, _) => "Éteint : Ferrox télécharge lui-même.",
@@ -849,7 +855,8 @@ fn reset_card() -> String {
 
 // ---------------------------------------------------------------- vie privée
 
-fn privacy_section(config: &Config, facts: &Facts) -> String {
+fn privacy_section(store: &Store, facts: &Facts) -> String {
+    let config = &store.config;
     let rows = [
         setting(
             "Bloquer les traqueurs connus",
@@ -893,6 +900,48 @@ fn privacy_section(config: &Config, facts: &Facts) -> String {
     if sites.is_empty() {
         sites = "<p>Aucun site n’a encore reçu de réponse.</p>".into();
     }
+    let mut rules = String::new();
+    for (site, rule) in &config.rules {
+        let mut what = Vec::new();
+        for (on, text) in [(rule.free, "rien de bloqué"), (rule.mute, "muet"), (rule.awake, "jamais en veille")] {
+            if on {
+                what.push(text.to_owned());
+            }
+        }
+        if !rule.folder.is_empty() {
+            what.push(format!("fichiers dans {}", esc(&rule.folder)));
+        }
+        let site = esc(site);
+        rules += &line(
+            "div",
+            &format!("{site}<small>{}</small>", what.join(", ")),
+            "",
+            &format!(r#"<button class="btn" data-a="regle-moins" data-v="{site}">Retirer</button>"#),
+        );
+    }
+    if rules.is_empty() {
+        rules = "<p>Aucune règle. Cliquez sur le cadenas, à gauche de l’adresse, pour en créer une.</p>".into();
+    }
+    let mut stopped: BTreeMap<&str, u32> = BTreeMap::new();
+    for (domain, count) in store.shield.values().flatten() {
+        *stopped.entry(domain).or_default() += count;
+    }
+    let total: u32 = stopped.values().sum();
+    let mut stopped: Vec<(&str, u32)> = stopped.into_iter().collect();
+    stopped.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let mut log = format!("<p>{total} requêtes arrêtées en 30 jours, hors onglets privés.</p>");
+    for (domain, count) in stopped.iter().take(12) {
+        log += &line("div", &esc(domain), "", &format!("<output>{count}</output>"));
+    }
+    let list = format!(
+        r#"<input class="champ" data-c="regler:list_url" value="{}" placeholder="https://…" aria-label="Adresse de la liste" spellcheck="false"><p id="liste-dit" role="status">{}</p><div class="actions"><button class="btn" data-a="liste-lire">Lire maintenant</button><button class="btn" data-a="liste-moins">Retirer</button></div>"#,
+        esc(&config.list_url),
+        esc(&facts.list_said),
+    );
+    let leaving = [
+        setting("L’historique", "Avec les onglets fermés, les téléchargements et le temps passé.", &check("wipe_history", config.wipe_history)),
+        setting("Cookies, cache et données des sites", "Vous serez déconnecté partout à chaque fermeture. Vos extensions gardent leurs réglages.", &check("wipe_data", config.wipe_data)),
+    ];
     let clear =
         [action("Historique, cookies et cache", "Vous serez déconnecté des sites.", "Effacer", "hist-vider-oui")
             .replace("data-a=", r#"data-sur="Confirmer l’effacement" data-a="#)];
@@ -902,7 +951,15 @@ fn privacy_section(config: &Config, facts: &Facts) -> String {
             "Caméra, micro, position, notifications… « Oublier » fera redemander.",
             &sites,
         )
-        + &card("Effacer", "", &clear.concat())
+        + &card("Règles par site", "", &rules)
+        + &card("Traqueurs arrêtés", "Domaines les plus bloqués. Ferrox ne note pas sur quels sites.", &log)
+        + &card(
+            "Liste de blocage supplémentaire",
+            "L’adresse d’une liste de domaines publiée par quelqu’un en qui vous avez confiance, relue chaque semaine. Ferrox n’en fournit aucune et ne comprend que les domaines entiers, pas toutes les règles d’EasyList.",
+            &list,
+        )
+        + &card("Effacer à la fermeture", "Après un arrêt brutal, l’effacement attend la fermeture suivante.", &leaving.concat())
+        + &card("Effacer maintenant", "", &clear.concat())
 }
 
 pub fn extension_list(facts: &Facts, config: &Config) -> String {
@@ -1071,7 +1128,7 @@ pub fn settings(store: &Store, facts: &Facts) -> String {
         browsing_section(config),
         downloads_section(config, facts),
         import_card(facts) + &google_card(),
-        privacy_section(config, facts),
+        privacy_section(store, facts),
         extensions_section(config, facts),
         keys_section(config, facts),
         backup_card() + &copies_card(facts),
