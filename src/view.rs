@@ -50,7 +50,7 @@ fn icon(name: &str) -> String {
         "down" => "M8 2.5v7.5M4.5 7 8 10.5 11.5 7M3 13.5h10",
         "lock" => "M4 7.5h8v6H4zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5",
         "alert" => "M8 2.5 14 13H2zM8 6.5v3M8 11.3v.1",
-        "search" => "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9M10.3 10.3l3.2 3.2",
+        "search" | "web" => "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9M10.3 10.3l3.2 3.2",
         "history" => "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11M8 5v3.2l2 1.3",
         "url" => {
             "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11M2.5 8h11M8 2.5c-3.6 3.6-3.6 7.4 0 11 3.6-3.6 3.6-7.4 0-11"
@@ -303,6 +303,7 @@ pub fn tools(config: &Config, progress: Option<i32>) -> String {
             _ = write!(out, r#"<span class="pastille">{percent} %</span>"#);
         }
     }
+    out += &tool("page:history", "history", "Historique", true);
     out += &tool("menu", "menu", "Menu", true);
     if config.side_tabs {
         out += &window_buttons(config);
@@ -359,10 +360,10 @@ pub fn auth_band(host: &str) -> String {
 pub fn suggestions(items: &[Suggestion], selected: Option<usize>) -> String {
     items.iter().enumerate().fold(String::new(), |mut out, (n, s)| {
         let class = if selected == Some(n) { "ligne actif" } else { "ligne" };
-        let address = if ["search", "url"].contains(&s.kind) { String::new() } else { esc(nav::short(&s.url)) };
+        let address = if ["search", "url", "web"].contains(&s.kind) { String::new() } else { esc(nav::short(&s.url)) };
         _ = write!(
             out,
-            r#"<button class="{class}" data-a="suggestion" data-v="{n}">{}<span class="titre coupe">{}</span><span class="adresse coupe">{address}</span></button>"#,
+            r#"<button id="s{n}" class="{class}" data-a="suggestion" data-v="{n}">{}<span class="titre coupe">{}</span><span class="adresse coupe">{address}</span></button>"#,
             icon(s.kind),
             esc(&s.title),
         );
@@ -370,7 +371,8 @@ pub fn suggestions(items: &[Suggestion], selected: Option<usize>) -> String {
     })
 }
 
-pub fn menu() -> (String, i32) {
+/// `closed` : un onglet fermé peut être rouvert.
+pub fn menu(closed: bool) -> (String, i32) {
     let key = |keys: &str| if MAC { keys.replace("Ctrl+", "⌘").replace("Maj+", "⇧") } else { keys.into() };
     let mut height = 12;
     let mut out = String::new();
@@ -398,7 +400,8 @@ pub fn menu() -> (String, i32) {
         } else {
             _ = write!(
                 out,
-                r#"<button class="ligne" data-a="{action}">{}<span>{label}</span><kbd>{}</kbd></button>"#,
+                r#"<button class="ligne" data-a="{action}"{}>{}<span>{label}</span><kbd>{}</kbd></button>"#,
+                if action == "rouvrir" && !closed { " disabled" } else { "" },
                 icon(name),
                 key(keys)
             );
@@ -421,7 +424,8 @@ pub fn newtab(store: &Store, private: bool) -> String {
     if config.search {
         _ = write!(
             out,
-            r#"<label class="recherche"><input id="chercher" data-touches="aller" placeholder="Rechercher avec {}" aria-label="Rechercher" autocomplete="off">{}</label>"#,
+            r#"<div class="chercher"><label class="recherche"><input id="chercher" spellcheck="false" data-i="{}" data-touches="aller" placeholder="Rechercher avec {}" aria-label="Rechercher" autocomplete="off"><button class="ico" data-a="aller" data-lit="chercher" aria-label="Rechercher" title="Rechercher">{}</button></label><div id="propositions"></div></div>"#,
+            if private { "" } else { "chercher" },
             esc(nav::engine(config).0),
             icon("search"),
         );
@@ -478,21 +482,10 @@ fn page_head(here: &str) -> String {
     format!(r#"{BRAND}<nav>{links}</nav><h1 class="lu">{title}</h1>"#)
 }
 
-/// Date lisible à partir d'un horodatage Unix (UTC) ; algorithme « civil_from_days » de H. Hinnant.
-fn date(secs: u64) -> String {
-    let z = (secs / 86_400) as i64 + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    format!("{day:02}/{month:02}/{}", yoe + era * 400 + i64::from(month <= 2))
-}
-
+/// `when` : horodatage Unix, que la page affiche à l'heure locale et regroupe par jour.
 fn row(link: &Link, when: Option<u64>, remove: &str) -> String {
     let title = if link.title.is_empty() { nav::short(&link.url) } else { &link.title };
-    let when = when.map(|w| format!("<time>{}</time>", date(w))).unwrap_or_default();
+    let when = when.map(|w| format!(r#"<time data-t="{w}"></time>"#)).unwrap_or_default();
     format!(
         r#"<div class="element"><button class="lien" data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{url}"><span class="titre coupe">{}</span><span class="adresse coupe">{}</span></button>{when}<button class="ico" data-a="{remove}" data-v="{url}" aria-label="Supprimer" title="Supprimer">{}</button></div>"#,
         esc(title),
@@ -506,11 +499,13 @@ pub fn history(store: &Store) -> String {
     format!(
         r#"{}<div class="actions"><input class="champ" data-i="hist-cherche" placeholder="Rechercher dans l’historique" aria-label="Rechercher dans l’historique"><span id="vider"><button class="btn" data-a="hist-vider">Effacer l’historique et les cookies</button></span></div><div id="liste" class="liste">{}</div>"#,
         page_head("history"),
-        history_list(store, "")
+        history_list(store, "", HISTORY_STEP)
     )
 }
 
-pub fn history_list(store: &Store, filter: &str) -> String {
+pub const HISTORY_STEP: usize = 300;
+
+pub fn history_list(store: &Store, filter: &str, limit: usize) -> String {
     let filter = filter.to_lowercase();
     let mut items: Vec<_> = store
         .history
@@ -521,11 +516,15 @@ pub fn history_list(store: &Store, filter: &str) -> String {
     if items.is_empty() {
         return "<p>Aucune page trouvée.</p>".into();
     }
-    let rows = items.iter().take(300);
-    rows.map(|(url, v)| {
+    let rows = items.iter().take(limit).map(|(url, v)| {
         row(&Link { url: (*url).clone(), title: v.title.clone(), ..Link::default() }, Some(v.last), "hist-suppr")
-    })
-    .collect()
+    });
+    let mut out: String = rows.collect();
+    if items.len() > limit {
+        let left = items.len() - limit;
+        _ = write!(out, r#"<button class="btn large" data-a="hist-plus">Afficher plus ({left} restantes)</button>"#);
+    }
+    out
 }
 
 pub fn bookmarks(store: &Store) -> String {
@@ -840,6 +839,11 @@ fn browsing_section(config: &Config) -> String {
             "En https://, où %s remplace la recherche. Utilisée si « Autre » est choisi.",
             &field("custom_engine", &config.custom_engine, "https://exemple.fr/?q=%s"),
         ),
+        setting(
+            "Suggestions de Google",
+            "Avec le moteur Google, ce que vous tapez dans la barre lui est envoyé au fil de la frappe, sans vos cookies, jusqu’à ce que cela forme une adresse. Rien en onglet privé.",
+            &check("web_suggest", config.web_suggest),
+        ),
     ]
     .concat();
     let tabs = [
@@ -982,7 +986,6 @@ mod tests {
 
     #[test]
     fn dates_and_sizes() {
-        assert_eq!((date(0), date(951_782_400)), ("01/01/1970".into(), "29/02/2000".into()));
         assert_eq!((size(1_500_000), size(2_340_000_000)), ("1,5 Mo".into(), "2,34 Go".into()));
     }
 

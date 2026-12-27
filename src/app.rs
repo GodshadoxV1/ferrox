@@ -1,11 +1,12 @@
 //! État de l'application et boucle d'événements (fil d'interface de CEF).
 
 use crate::{
-    handlers::{FULLSCREEN, MainWindow, NEXT_ID, NUMBERS, QUITTING, TabClient, TabView, is_page},
+    handlers::{FULLSCREEN, MENU, MainWindow, NEXT_ID, NUMBERS, QUITTING, TabClient, TabView, is_page},
     import, modules,
     nav::{self, Suggestion},
     scheme::{self, CONFIG, Factory, Msg, SCHEME, text},
     store::{Link, Store, Theme, data_dir, rgb},
+    suggest,
     view::{self, DlState, Download, TabInfo},
 };
 use cef::{rc::*, *};
@@ -53,6 +54,7 @@ pub enum Ev {
     Capture(u32, bool),
     Focused(u32),
     Found(i32, i32),
+    Suggested(String, Vec<String>),
     Download(Download, Option<DownloadItemCallback>),
     Permission(u32, u64, String, String, PermissionPromptCallback),
     PermissionGone(u64),
@@ -86,6 +88,11 @@ wrap_task! {
     impl Task {
         fn execute(&self) { emit(if self.tick { Ev::Tick } else { Ev::Save }); }
     }
+}
+
+wrap_completion_callback! {
+    struct Cleared;
+    impl CompletionCallback {}
 }
 
 /// Appelable depuis n'importe quel fil.
@@ -222,6 +229,12 @@ struct Omni {
     items: Vec<Suggestion>,
     selected: Option<usize>,
     typed: String,
+    /// Onglet dont le champ de recherche reçoit la liste ; sinon, la barre d'adresse.
+    page: Option<u32>,
+    /// Coin et largeur de la liste sous la barre d'adresse.
+    place: (i32, i32, i32),
+    /// Chromium abandonne une requête dont la référence disparaît.
+    _request: Option<Urlrequest>,
 }
 
 struct App {
@@ -237,6 +250,8 @@ struct App {
     overlay: Option<OverlayController>,
     popup: Popup,
     omni: Omni,
+    /// Filtre et nombre de lignes de la page Historique.
+    history: (String, usize),
     bands: VecDeque<Band>,
     found: String,
     downloads: Vec<(Download, Option<DownloadItemCallback>)>,
@@ -266,6 +281,7 @@ impl App {
             overlay: None,
             popup: Popup::Closed,
             omni: Omni::default(),
+            history: (String::new(), view::HISTORY_STEP),
             bands: VecDeque::new(),
             found: String::new(),
             downloads: Vec::new(),
@@ -394,7 +410,19 @@ impl App {
                 }
             }
             Ev::Found(active, count) => {
-                self.found = if count > 0 { format!("{active} sur {count}") } else { "Aucun résultat".into() };
+                self.found = match (active, count) {
+                    (_, 0) => "Aucun résultat".into(),
+                    // Rien n'est encore désigné dans la page.
+                    (0, n) => format!("{n} résultat{}", if n > 1 { "s" } else { "" }),
+                    (at, n) => format!("{at} sur {n}"),
+                };
+            }
+            Ev::Suggested(typed, web) => {
+                // Réponse à une frappe dépassée, ou choix déjà en cours : ne pas bouger la liste.
+                if self.omni.typed == typed && self.omni.selected.is_none() {
+                    nav::add_web(&self.store.config, &mut self.omni.items, &typed, web);
+                    self.show_suggestions();
+                }
             }
             Ev::Download(item, callback) => {
                 match self.downloads.iter_mut().find(|(d, _)| d.id == item.id) {
@@ -909,7 +937,7 @@ impl App {
             Popup::Suggestions => {
                 self.pop.push(vec![("pop", view::suggestions(&self.omni.items, self.omni.selected))]);
             }
-            Popup::Menu => self.pop.push(vec![("pop", view::menu().0)]),
+            Popup::Menu => self.pop.push(vec![("pop", view::menu(!self.closed.is_empty()).0)]),
         }
     }
 
@@ -985,7 +1013,32 @@ impl App {
 
     // ------------------------------------------------------------ surgissant
 
+    fn show_suggestions(&mut self) {
+        if let Some(page) = self.omni.page {
+            self.patch_tab(page, "propositions", &view::suggestions(&self.omni.items, None));
+        } else if self.omni.items.is_empty() {
+            self.close_popup();
+        } else {
+            let (x, y, width) = self.omni.place;
+            self.show_popup(Popup::Suggestions, x, y, width, self.omni.items.len() as i32 * view::ROW_H + 12);
+        }
+    }
+
+    fn show_history(&self) {
+        let html = view::history_list(&self.store, &self.history.0, self.history.1);
+        for tab in self.tabs.iter().filter(|t| t.page() == Some("history")) {
+            self.patch_tab(tab.info.id, "liste", &html);
+        }
+    }
+
+    fn focus_page(&mut self) {
+        if let Some(view) = self.current().and_then(|t| t.view.clone()) {
+            view.request_focus();
+        }
+    }
+
     fn show_popup(&mut self, kind: Popup, x: i32, y: i32, width: i32, height: i32) {
+        MENU.store(kind == Popup::Menu, Relaxed);
         self.popup = kind;
         if let Some(overlay) = &self.overlay {
             overlay.set_bounds(Some(&Rect { x, y, width, height }));
@@ -995,6 +1048,7 @@ impl App {
 
     fn close_popup(&mut self) {
         if self.popup != Popup::Closed {
+            MENU.store(false, Relaxed);
             self.popup = Popup::Closed;
             self.omni = Omni::default();
             if let Some(overlay) = &self.overlay {
@@ -1096,6 +1150,10 @@ impl App {
                     self.save_soon();
                 }
             }
+            "menu-fermer" => {
+                self.close_popup();
+                self.focus_page();
+            }
             "bande-trouver" => {
                 self.close_find();
                 self.bands.push_front(Band::Find(String::new()));
@@ -1190,7 +1248,10 @@ impl App {
                         }
                     }
                 }
-                _ => self.render_tab(from),
+                _ => {
+                    self.history = (String::new(), view::HISTORY_STEP);
+                    self.render_tab(from);
+                }
             },
             "onglet" => self.activate(msg.id),
             "fermer" => self.close(msg.id),
@@ -1207,7 +1268,7 @@ impl App {
                     self.close_popup();
                 } else {
                     let width = 310;
-                    self.show_popup(Popup::Menu, (msg.x - width).max(0), msg.y + 4, width, view::menu().1);
+                    self.show_popup(Popup::Menu, (msg.x - width).max(0), msg.y + 4, width, view::menu(true).1);
                 }
             }
             "ouvrir" => self.go(self.active, &msg.v),
@@ -1224,27 +1285,34 @@ impl App {
                     self.go(from, &url);
                 }
             }
-            "omni" => {
-                let items = nav::suggest(&self.store, &msg.v);
-                if items.is_empty() {
-                    self.close_popup();
-                } else {
-                    let height = items.len() as i32 * view::ROW_H + 12;
-                    self.omni = Omni { items, selected: None, typed: msg.v };
-                    self.show_popup(Popup::Suggestions, msg.x, msg.y + 5, msg.w, height);
-                }
+            "omni" | "chercher" => {
+                let private = self.current().is_none_or(|t| t.info.private);
+                self.omni = Omni {
+                    items: nav::suggest(&self.store, &msg.v),
+                    _request: nav::suggest_url(&self.store.config, &msg.v)
+                        .filter(|_| !private)
+                        .and_then(|url| suggest::ask(&url, &msg.v)),
+                    typed: msg.v,
+                    page: (msg.a == "chercher").then_some(from),
+                    place: (msg.x, msg.y + 5, msg.w),
+                    selected: None,
+                };
+                self.show_suggestions();
             }
             "omni-touche" => self.omni_key(&msg.k, &msg.v),
             "omni-sort" => {
                 if self.popup == Popup::Suggestions {
+                    // Un clic sur la liste retire d'abord le clavier à la barre : garder de quoi y répondre.
+                    let items = std::mem::take(&mut self.omni.items);
                     self.close_popup();
+                    self.omni.items = items;
                 }
             }
             "suggestion" => {
                 let url = msg.v.parse().ok().and_then(|n: usize| self.omni.items.get(n)).map(|s| s.url.clone());
                 self.close_popup();
                 if let Some(url) = url {
-                    self.go(self.active, &url);
+                    self.go(from, &url);
                 }
             }
             "trouver" => {
@@ -1270,12 +1338,16 @@ impl App {
             }
             "auth-touche" => self.answer_band(msg.k != "echap"),
             "hist-cherche" => {
-                let html = view::history_list(&self.store, &msg.v);
-                self.patch_tab(from, "liste", &html);
+                self.history = (msg.v, view::HISTORY_STEP);
+                self.show_history();
+            }
+            "hist-plus" => {
+                self.history.1 += view::HISTORY_STEP;
+                self.show_history();
             }
             "hist-suppr" => {
                 self.store.history.remove(&msg.v);
-                self.render_pages("history");
+                self.show_history();
                 self.save_soon();
             }
             "hist-vider" => self.patch_tab(
@@ -1290,8 +1362,10 @@ impl App {
                     cookies.delete_cookies(None, None, None);
                 }
                 if let Some(context) = request_context_get_global_context() {
-                    context.clear_http_cache(None);
+                    // Sans fonction de retour, Chromium en appelle une nulle à la fin et s'arrête net.
+                    context.clear_http_cache(Some(&mut Cleared::new()));
                 }
+                self.history = (String::new(), view::HISTORY_STEP);
                 self.render_pages("history");
                 self.save_soon();
             }
@@ -1397,6 +1471,10 @@ impl App {
                 } else if let Some(name) = other.strip_prefix("ici:").filter(|n| is_page(n)) {
                     self.go(from, &format!("ferrox://{name}/"));
                 } else {
+                    if self.popup == Popup::Menu {
+                        // Le menu disparaît : sans cela, le clavier resterait dans une vue cachée.
+                        self.focus_page();
+                    }
                     self.close_popup();
                     self.act(other);
                 }
@@ -1419,6 +1497,7 @@ impl App {
                 let slot = (slot + if key == "bas" { 1 } else { count }) % (count + 1);
                 self.omni.selected = slot.checked_sub(1);
                 let shown = match self.omni.selected.map(|n| &self.omni.items[n]) {
+                    Some(item) if item.kind == "web" => item.title.clone(),
                     Some(item) if item.kind != "search" => item.url.clone(),
                     _ => self.omni.typed.clone(),
                 };
@@ -1439,9 +1518,7 @@ impl App {
             "echap" => {
                 self.close_popup();
                 self.show_url(true);
-                if let Some(view) = self.current().and_then(|t| t.view.clone()) {
-                    view.request_focus();
-                }
+                self.focus_page();
             }
             _ => {}
         }
@@ -1489,6 +1566,7 @@ impl App {
             "native_frame" => config.native_frame = on,
             "clock" => config.clock = on,
             "search" => config.search = on,
+            "web_suggest" => config.web_suggest = on,
             "tiles" => config.tiles = on,
             "wallpaper" => config.wallpaper = on,
             "restore" => config.restore = on,

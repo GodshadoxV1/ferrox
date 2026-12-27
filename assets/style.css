@@ -13,6 +13,11 @@ html { font: var(--taille)/1.35 var(--police); color: var(--texte); accent-color
 body { overflow: hidden; user-select: none; cursor: default; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; border-radius: var(--petit); cursor: default; }
+/* Réaction dès l'appui, pas au relâchement. Les lignes et les tuiles larges changent de fond : les rétrécir décollerait leurs bords. */
+button { transition: scale .1s ease-out; }
+:is(button, .choix label, .btn):active:not(:disabled) { scale: .97; filter: brightness(.9); }
+:is(.ico, .x):active:not(:disabled) { scale: .9; background: color-mix(in srgb, currentColor 22%, transparent); }
+:is(.ligne, .lien, .fenetre button):active:not(:disabled) { scale: none; background: color-mix(in srgb, currentColor 18%, transparent); }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 ::selection { background: var(--accent); color: var(--sur-accent); }
@@ -101,6 +106,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .ligne .adresse { color: var(--doux); flex: 0 1 auto; min-width: 0; }
 .ligne .titre { flex: 0 1 auto; min-width: 30%; }
 .ligne kbd { margin-left: auto; font: inherit; color: var(--doux); }
+.ligne:disabled { opacity: .4; background: none; }
 .sep { height: 1px; margin: 5px 8px; background: var(--trait); }
 
 /* Pages internes --------------------------------------------------------- */
@@ -142,6 +148,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 #retour-import:not(:empty), #retour-fond:not(:empty) { margin: 14px 0; padding: 11px 14px; background: var(--champ); color: var(--texte); border-radius: var(--rayon); }
 #retour-import:empty, #retour-fond:empty { display: none; }
 .liste h2 { margin: 26px 0 8px; }
+.liste h2::first-letter { text-transform: uppercase; }
+.liste > .btn { margin-top: 18px; }
 .modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .module .mini { display: block; position: relative; height: 104px; padding: 10px 0 0 10px; border-radius: var(--petit); overflow: hidden; background: var(--c0); }
 .module .mini .o { border-radius: var(--r) var(--r) 0 0; }
@@ -232,7 +240,10 @@ input[type=checkbox]:checked::after { translate: 17px; }
 #heure { font-size: clamp(64px, 8.5vw, 128px); font-weight: 700; line-height: 1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; min-height: 1em; }
 #date { margin-top: 14px; font-size: 18px; font-weight: 500; opacity: .85; }
 .fond :is(#heure, #date) { text-shadow: 0 4px 18px rgb(0 0 0 / .4); }
-.recherche { display: flex; align-items: center; gap: 12px; width: min(520px, 100%); height: 48px; padding: 0 18px; background: var(--champ); color: var(--texte); border: 1px solid var(--trait); border-radius: var(--rayon); }
+.chercher { position: relative; width: min(520px, 100%); }
+#propositions { position: absolute; inset: calc(100% + 6px) 0 auto; z-index: 2; padding: 5px; background: var(--barre); color: var(--texte); border: 1px solid var(--trait); border-radius: var(--rayon); box-shadow: 0 12px 34px rgb(0 0 0 / .32); }
+#propositions:empty, .chercher:not(:focus-within) #propositions { display: none; }
+.recherche { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 9px 0 18px; background: var(--champ); color: var(--texte); border: 1px solid var(--trait); border-radius: var(--rayon); }
 .recherche:focus-within { border-color: var(--accent); }
 .recherche input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; font-size: 15px; user-select: text; }
 .raccourcis { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; max-width: 680px; }
@@ -284,4 +295,4 @@ input[type=checkbox]:checked::after { translate: 17px; }
   .volets { grid-template-columns: 1fr; }
   .volets aside { position: static; flex-flow: row wrap; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .charge { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } button:active { scale: none !important; } .charge { animation-duration: 2.4s; } }

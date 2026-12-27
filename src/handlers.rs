@@ -21,6 +21,8 @@ pub static NEXT_ID: AtomicU32 = AtomicU32::new(FIRST_TAB);
 static LIVE: AtomicI32 = AtomicI32::new(0);
 pub static QUITTING: AtomicBool = AtomicBool::new(false);
 pub static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// Le menu est ouvert : Échap le ferme, où que soit le clavier.
+pub static MENU: AtomicBool = AtomicBool::new(false);
 /// Fenêtre surgissante en cours de création : onglet d'origine → (nouvel onglet, arrière-plan).
 static POPUPS: LazyLock<Mutex<HashMap<u32, (u32, bool)>>> = LazyLock::new(Mutex::default);
 
@@ -464,6 +466,10 @@ wrap_keyboard_handler! {
 
 fn handle(event: Option<&KeyEvent>, reserved: bool) -> i32 {
     let Some(event) = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN) else { return 0 };
+    if reserved && event.windows_key_code == 0x1B && MENU.load(Relaxed) {
+        emit(Ev::Act("menu-fermer"));
+        return 1;
+    }
     if reserved && event.windows_key_code == 0x1B && FULLSCREEN.load(Relaxed) {
         emit(Ev::Act("quitter-plein-ecran"));
         return 1;

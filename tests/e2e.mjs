@@ -110,7 +110,7 @@ await check("recherche dans la page", async () => {
   await act("bande-trouver");
   await until("bandeau", () => top(`!!document.querySelector("#trouver")`));
   await type(TOP, "#trouver", "mot");
-  await until("compteur", () => top(`/ sur 3$/.test(document.querySelector("#trouves").textContent)`));
+  await until("compteur", () => top(`/(^| sur )3( résultats)?$/.test(document.querySelector("#trouves").textContent)`));
   await press(TOP, "#trouver", "Escape");
   await until("fermeture", () => top(`!document.querySelector("#trouver")`));
 });
@@ -256,6 +256,27 @@ await check("un site ne peut ni lire ni piloter l’interface", async () => {
   await sleep(600);
   assert.ok((await targets()).some((t) => t.url === base + "/form"), "le site a pu ouvrir une page interne");
   assert.notEqual(await top(`getComputedStyle(document.documentElement).getPropertyValue("--barre")`), "#2e3440");
+});
+await check("nouvel onglet : le bouton loupe lance la recherche", async () => {
+  await act("nouveau");
+  await until("champ", () => js("ferrox://newtab", `!!document.querySelector("#chercher")`));
+  await type("ferrox://newtab", "#chercher", base + "/form?loupe");
+  await click("ferrox://newtab", ".recherche button");
+  await until("page", async () => (await targets()).some((t) => t.url.endsWith("/form?loupe")));
+  await act("fermer-actif");
+});
+await check("historique : bouton, regroupement par jour, puis tout effacer sans plantage", async () => {
+  await click(TOP, '[data-a="page:history"]');
+  const HIST = "ferrox://history", rows = () => js(HIST, `document.querySelectorAll(".element").length`);
+  await until("jour", () => js(HIST, `document.querySelector("#liste h2").textContent === "Aujourd’hui"`));
+  const count = await rows();
+  await click(HIST, '[data-a="hist-suppr"]');
+  await until("suppression", async () => (await rows()) === count - 1);
+  await click(HIST, '[data-a="hist-vider"]');
+  await until("confirmation", () => js(HIST, `!!document.querySelector('[data-a="hist-vider-oui"]')`));
+  await click(HIST, '[data-a="hist-vider-oui"]');
+  await sleep(500); // le vidage du cache se termine après coup
+  assert.equal(await rows(), 0);
 });
 const before = await tabs();
 await check("quitte proprement", async () => {

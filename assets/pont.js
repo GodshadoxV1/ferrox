@@ -42,6 +42,24 @@
     }
   };
 
+  // Historique : heure locale, et un titre par jour.
+  const days = () => {
+    const now = new Date(), yesterday = new Date();
+    yesterday.setDate(now.getDate() - 1);
+    let last;
+    for (const el of document.querySelectorAll("time[data-t]")) {
+      const when = new Date(el.dataset.t * 1000), day = when.toDateString();
+      el.removeAttribute("data-t");
+      el.textContent = when.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      if (day === last) continue;
+      last = day;
+      const title = document.createElement("h2");
+      title.textContent = day === now.toDateString() ? "Aujourd’hui" : day === yesterday.toDateString() ? "Hier"
+        : when.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      el.closest(".element").before(title);
+    }
+  };
+
   let dragged = null, waiting = {};
   const patch = (regions) => {
     for (const [id, html] of Object.entries(regions)) {
@@ -59,6 +77,7 @@
     }
     if (settings && $("filtre")) $("filtre").value = query;
     if (settings || regions.panneau) sort();
+    days();
   };
 
   window.F = {
@@ -66,7 +85,8 @@
     css: (text, classes) => { $("theme").textContent = text; document.documentElement.className = classes; },
     url: (text, force) => {
       const el = $("url");
-      if (el && (force || document.activeElement !== el)) el.value = text;
+      // Le champ reste « actif » quand le clavier passe à la page : seule une saisie en cours est à protéger.
+      if (el && (force || document.activeElement !== el || !document.hasFocus())) el.value = text;
     },
     focus: (id) => { const el = $(id); el?.focus(); el?.select?.(); },
     copy: (text) => {
@@ -148,7 +168,9 @@
   };
 
   const popup = document.documentElement.dataset.vue === "pop";
-  document.addEventListener(popup ? "mousedown" : "click", (e) => {
+  // Une suggestion part dès l'appui : au relâchement, la barre d'adresse a perdu le clavier et la liste est fermée.
+  for (const type of popup ? ["mousedown", "click"] : ["click"]) document.addEventListener(type, (e) => {
+    if (popup && (type === "mousedown") !== !!e.target.closest('[data-a="suggestion"]')) return;
     const link = e.target.closest("[data-rubrique]");
     if (link) {
       section = link.dataset.rubrique;
@@ -194,7 +216,13 @@
     send(el.dataset.i, more);
   });
   document.addEventListener("keydown", (e) => {
-    const el = e.target;
+    const el = e.target, box = el.closest?.(".chercher");
+    if (box && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      const all = [$("chercher"), ...box.querySelectorAll(".ligne")];
+      e.preventDefault();
+      return all[all.indexOf(el) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+    }
+    if (box && e.key === "Escape") return el.blur();
     if (el.dataset?.touches) {
       const names = { Enter: e.altKey ? "alt-entree" : e.shiftKey ? "maj-entree" : "entree", Escape: "echap" };
       if (el.id === "url") Object.assign(names, { ArrowDown: "bas", ArrowUp: "haut" });

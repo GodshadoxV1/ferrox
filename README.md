@@ -12,6 +12,9 @@ Navigateur web personnalisable : moteur Chromium (CEF), application écrite en R
 - **Panneau du nouvel onglet** (bouton en bas à droite) : fond, widgets, raccourcis et style, avec le résultat visible derrière.
 - **Fond d'écran** : image, GIF, WebP ou AVIF animé, vidéo WebM. Les MP4 et MOV en H.264 sont convertis en VP9 à l'import,
   par tranches envoyées à `src/film.rs`. HEVC (H.265) n'est pas pris en charge.
+- **Historique** : bouton dans la barre d'outils ou Ctrl+H (⌘Y sur Mac), par jour, avec recherche.
+- **Google** : avec ce moteur, la frappe est envoyée à Google au fur et à mesure, sans cookies, pour proposer des
+  recherches ; elle ne l'est plus dès qu'elle forme une adresse, ni jamais en onglet privé. Désactivable dans Réglages > Navigation.
 - **Importer** : favoris et historique de Chrome, Brave et Edge installés, fichiers `.html` de favoris, historique
   Google Takeout. Ni mots de passe ni cookies : ils sont chiffrés pour le navigateur d'origine.
 - **Modules** : huit apparences complètes en un clic (Liquid Glass, Linear, Notion, Terminal, Néon, Material…).

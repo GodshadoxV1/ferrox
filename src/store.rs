@@ -148,6 +148,8 @@ pub struct Config {
     pub custom_themes: Vec<Theme>,
     pub engine: String,
     pub custom_engine: String,
+    /// Envoyer la frappe à Google pour compléter la recherche.
+    pub web_suggest: bool,
     pub home: String,
     pub side_tabs: bool,
     pub bookmarks_bar: bool,
@@ -185,6 +187,7 @@ impl Default for Config {
             custom_themes: Vec::new(),
             engine: "google".into(),
             custom_engine: String::new(),
+            web_suggest: true,
             home: String::new(),
             side_tabs: false,
             bookmarks_bar: true,

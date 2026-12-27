@@ -90,6 +90,8 @@ pub struct Suggestion {
     pub url: String,
 }
 
+const ROWS: usize = 8;
+
 pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
     let typed = input.trim();
     if typed.is_empty() {
@@ -135,7 +137,7 @@ pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
 
     let mut out = first;
     for (_, kind, url, title) in hits {
-        if out.len() == 8 {
+        if out.len() == ROWS {
             break;
         }
         if out.iter().all(|s| s.url != url) {
@@ -144,6 +146,33 @@ pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
         }
     }
     out
+}
+
+/// Adresse des suggestions de Google, ou rien si la saisie ne doit pas quitter l'ordinateur.
+pub fn suggest_url(config: &Config, input: &str) -> Option<String> {
+    let typed = input.trim();
+    let wanted = config.web_suggest && engine(config).0 == "Google";
+    (wanted && !typed.is_empty() && typed.len() <= 200 && !typed.contains("://") && as_url(typed).is_none())
+        .then(|| format!("https://www.google.com/complete/search?client=chrome&hl=fr&q={}", encode(typed)))
+}
+
+/// Réponse de Google : `["saisie", ["proposition", …], …]`.
+pub fn parse_suggest(body: &[u8]) -> Vec<String> {
+    let answer: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let list = answer[1].as_array().into_iter().flatten().filter_map(|v| v.as_str());
+    list.filter(|text| !text.contains("://")).map(Into::into).collect()
+}
+
+/// Complète la liste locale : trois pages déjà vues au plus, puis Google.
+pub fn add_web(config: &Config, items: &mut Vec<Suggestion>, typed: &str, web: Vec<String>) {
+    let head = items.iter().take_while(|s| ["url", "search"].contains(&s.kind)).count();
+    if !web.is_empty() {
+        items.truncate(head + 3);
+    }
+    let typed = typed.trim().to_lowercase();
+    for text in web.into_iter().filter(|t| t.to_lowercase() != typed).take(ROWS - items.len()) {
+        items.push(Suggestion { kind: "web", url: search(config, &text), title: text });
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +210,28 @@ mod tests {
         assert!(resolve(&config, "x").starts_with("https://www.google.com/"));
         config.custom_engine = "https://moi.fr/?s=%s".into();
         assert_eq!(resolve(&config, "x"), "https://moi.fr/?s=x");
+    }
+
+    #[test]
+    fn google_completes_searches_only() {
+        let mut config = Config::default();
+        assert!(suggest_url(&config, " météo p").is_some_and(|u| u.ends_with("&q=m%C3%A9t%C3%A9o%20p")));
+        for kept_here in ["", "exemple.fr/secret", "https://a.fr/?jeton=x y"] {
+            assert_eq!(suggest_url(&config, kept_here), None, "{kept_here}");
+        }
+        let web = parse_suggest(r#"["mé",["Mé","météo","http://a.fr","mémoire"],[],{}]"#.as_bytes());
+        let page = |url: &str| Suggestion { kind: "history", title: String::new(), url: url.into() };
+        let mut items = vec![Suggestion { kind: "search", title: String::new(), url: String::new() }];
+        items.extend(["a", "b", "c", "d"].map(page));
+        add_web(&config, &mut items, "mé ", web);
+        assert_eq!(
+            items.iter().map(|s| s.kind).collect::<Vec<_>>(),
+            ["search", "history", "history", "history", "web", "web"]
+        );
+        assert_eq!(items[4].url, "https://www.google.com/search?q=m%C3%A9t%C3%A9o");
+        assert!(parse_suggest(b"<html>").is_empty() && parse_suggest(b"[1]").is_empty());
+        config.web_suggest = false;
+        assert_eq!(suggest_url(&config, "météo"), None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod modules;
 mod nav;
 mod scheme;
 mod store;
+mod suggest;
 mod view;
 
 use app::{Ev, emit};
