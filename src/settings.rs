@@ -3,6 +3,7 @@
 //! Chaque commande de ces pages agit : rien n'y est décoratif, et ce que Ferrox ne sait pas faire est dit.
 
 use crate::{
+    profiles::Profile,
     ext::Extension,
     import::{PARTS, Preview, Source},
     keys,
@@ -30,6 +31,8 @@ pub struct Facts {
     pub copies: Vec<(u64, usize)>,
     pub blocked: u32,
     pub list_said: String,
+    pub profiles: Vec<Profile>,
+    pub profile_said: String,
     /// Action dont on attend le nouveau raccourci.
     pub capture: String,
     /// Moteur en cours de modification.
@@ -809,6 +812,34 @@ fn copies_card(facts: &Facts) -> String {
     )
 }
 
+fn profiles_card(facts: &Facts) -> String {
+    let mut rows = String::new();
+    let here = crate::profiles::current();
+    for Profile { id, name, open } in &facts.profiles {
+        let name = esc(name);
+        let state = if *id == here { "celui-ci" } else if *open { "ouvert" } else { "" };
+        let end = if *id == 0 || *open {
+            String::new()
+        } else {
+            format!(r#"<button class="btn" data-a="profil-moins" data-id="{id}" data-sur="Tout effacer ?">Supprimer</button>"#)
+        };
+        let enter = if *id == here { "" } else { &format!(r#"<button class="btn" data-a="profil" data-id="{id}">Ouvrir</button>"#) };
+        _ = write!(
+            rows,
+            r#"<div class="profil"><input class="champ" data-c="profil-nom" data-id="{id}" value="{name}" maxlength="40" aria-label="Nom du profil"><small>{state}</small>{enter}<button class="btn" data-a="profil-double" data-id="{id}">Dupliquer</button>{end}</div>"#
+        );
+    }
+    let tail = format!(
+        r#"<div class="actions"><button class="btn fort" data-a="profil-plus">Nouveau profil</button></div><p id="retour-profil" role="status">{}</p>"#,
+        esc(&facts.profile_said)
+    );
+    card(
+        "Profils",
+        "Chacun a ses favoris, son historique, ses extensions, ses mots de passe, ses cookies et sa fenêtre. Dupliquer copie réglages, favoris, tâches, fonds et extensions, jamais l’historique, les cookies ni les mots de passe. Pour transporter un profil, ouvrez-le puis utilisez Sauvegarde. Les liens cliqués dans d’autres logiciels s’ouvrent dans le profil principal.",
+        &(rows + &tail),
+    )
+}
+
 fn backup_card() -> String {
     let rows = [
         setting(
@@ -1100,7 +1131,7 @@ fn sections(list: Vec<Section>) -> (String, String) {
 }
 
 /// Rubriques des réglages : identifiant, nom, icône.
-pub const SECTIONS: [(&str, &str, &str); 14] = [
+pub const SECTIONS: [(&str, &str, &str); 15] = [
     ("apparence", "Apparence", "drop"),
     ("interface", "Interface", "max"),
     ("fonds", "Fonds d’écran", "image"),
@@ -1112,6 +1143,7 @@ pub const SECTIONS: [(&str, &str, &str); 14] = [
     ("confidentialite", "Confidentialité", "bouclier"),
     ("extensions", "Extensions", "puzzle"),
     ("raccourcis", "Raccourcis", "clavier"),
+    ("profils", "Profils", "profil"),
     ("sauvegarde", "Sauvegarde", "copie"),
     ("avance", "Avancé", "code"),
     ("apropos", "À propos", "info"),
@@ -1131,6 +1163,7 @@ pub fn settings(store: &Store, facts: &Facts) -> String {
         privacy_section(store, facts),
         extensions_section(config, facts),
         keys_section(config, facts),
+        profiles_card(facts),
         backup_card() + &copies_card(facts),
         advanced_section(config),
         about_section(facts),

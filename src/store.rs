@@ -3,6 +3,7 @@
 use crate::{
     focus::Focus,
     homes, keys, modules,
+    profiles,
     shield::{Counts, Rule},
     widgets::{self, Layout, Widget},
 };
@@ -20,8 +21,14 @@ use std::{
 
 const MAX_HISTORY: usize = 20_000;
 
-/// Dossier de données (`FERROX_DATA` permet un profil séparé, utilisé par les tests).
+/// Données du profil de ce processus.
 pub fn data_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| profiles::dir(base_dir(), profiles::current()))
+}
+
+/// Dossier du profil principal, qui contient aussi les autres (`FERROX_DATA` le déplace, pour les tests).
+pub fn base_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         if let Some(dir) = std::env::var_os("FERROX_DATA") {

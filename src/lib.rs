@@ -21,6 +21,7 @@ mod nav;
 mod net;
 mod palette;
 mod prism;
+mod profiles;
 mod rss;
 mod scheme;
 mod settings;
@@ -125,6 +126,7 @@ pub fn run(args: &Args, sandbox_info: *mut u8) -> i32 {
     }
     #[cfg(target_os = "macos")]
     let _delegate = mac::finish_app();
+    profiles::hold();
     run_message_loop();
     app::drop_app();
     shutdown();
@@ -132,6 +134,7 @@ pub fn run(args: &Args, sandbox_info: *mut u8) -> i32 {
         let config = scheme::CONFIG.read().expect("réglages");
         shield::wipe(store::data_dir(), config.wipe_history, config.wipe_data);
     }
+    profiles::release();
     app::relaunch_if_asked();
     0
 }

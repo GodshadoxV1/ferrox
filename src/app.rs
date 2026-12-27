@@ -20,11 +20,11 @@ use crate::{
     meteo::Weather,
     modules,
     nav::{self, Suggestion},
-    net, prism,
+    net, prism, profiles,
     scheme::{CONFIG, Factory, Msg, SCHEME, text},
     settings::{self, Facts},
     shield,
-    store::{Closed, Engine, Group, Link, Space, Store, Theme, data_dir, now, rgb},
+    store::{base_dir, Closed, Engine, Group, Link, Space, Store, Theme, data_dir, now, rgb},
     vault::Vault,
     view::{self, Bar, TabInfo},
     widgets::{Live, Widget},
@@ -363,6 +363,7 @@ enum Shown {
     Spaces,
     Tab(u32),
     Group(u32),
+    Profiles,
     /// Site affiché : protections et règles.
     Site,
     /// Comptes à choisir pour remplir un formulaire.
@@ -461,6 +462,7 @@ pub(crate) struct App {
     once: Vec<(u32, String)>,
     list_query: Option<Urlrequest>,
     list_said: String,
+    profile_said: String,
     cache: Option<u64>,
     pulsing: bool,
     /// Présent seulement pendant qu'une page montre les mesures.
@@ -540,6 +542,7 @@ impl App {
             once: Vec::new(),
             list_query: None,
             list_said: String::new(),
+            profile_said: String::new(),
             cache: None,
             pulsing: false,
             manager: None,
@@ -847,7 +850,9 @@ impl App {
             window.set_window_icon(Some(&mut icon));
             window.set_window_app_icon(Some(&mut icon));
         }
-        window.set_title(Some(&"Ferrox".into()));
+        // Dans la barre des tâches, rien d'autre ne distingue deux profils ouverts.
+        let title = if profiles::current() == 0 { "Ferrox".into() } else { format!("Ferrox, {}", profiles::name()) };
+        window.set_title(Some(&title.as_str().into()));
         let (Some(middle), Some(content)) = (panel_create(None), panel_create(None)) else { return };
         content.set_to_fill_layout();
         self.top.view = interface(TOP, "haut");
@@ -1431,6 +1436,8 @@ impl App {
             copies: archive::copies(data_dir()),
             blocked: shield::BLOCKED.load(Relaxed),
             list_said: self.list_said.clone(),
+            profiles: profiles::list(base_dir()),
+            profile_said: self.profile_said.clone(),
             capture: self.capture.clone(),
             editing: self.editing.clone(),
         }
@@ -1905,6 +1912,32 @@ impl App {
                 self.forget_site(&msg.v);
                 self.close_popup();
             }
+            "profil" => {
+                self.close_popup();
+                self.profile_done(profiles::open(msg.id));
+            }
+            "profil-gerer" => {
+                self.close_popup();
+                self.open_settings("profils", "");
+            }
+            "profil-nom" => {
+                let done = profiles::rename(base_dir(), msg.id, &msg.v);
+                self.profile_done(done);
+            }
+            "profil-moins" => {
+                let id = msg.id;
+                self.profile_said = "Suppression…".into();
+                background(move || profiles::remove(base_dir(), id), App::profile_done);
+            }
+            "profil-plus" | "profil-double" => {
+                let from = (msg.a == "profil-double").then_some(msg.id);
+                self.profile_said = "Création…".into();
+                if let Err(error) = self.store.save().map_err(|e| e.to_string()).and_then(|()| self.store.flush()) {
+                    return self.profile_done(Err(error)); // copier un état périmé serait pire que ne rien copier
+                }
+                let make = move || profiles::create(base_dir(), if from.is_some() { "Copie" } else { "Nouveau profil" }, from);
+                background(make, |app, made| app.profile_done(made.and_then(profiles::open)));
+            }
             "liste-lire" => self.fetch_list(true),
             "liste-moins" => {
                 _ = std::fs::remove_file(data_dir().join(shield::LIST));
@@ -2351,6 +2384,11 @@ impl App {
         let config = &mut self.store.config;
         config.theme = if self.dark { &config.theme_dark } else { &config.theme_light }.clone();
         self.restyle();
+        self.render_settings();
+    }
+
+    fn profile_done(&mut self, done: Result<(), String>) {
+        self.profile_said = done.err().unwrap_or_default();
         self.render_settings();
     }
 

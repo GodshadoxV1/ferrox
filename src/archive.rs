@@ -119,7 +119,7 @@ pub fn backup(to: &Path, history: bool, media: bool) -> Result<u64, String> {
         let mut files: Vec<(String, bool)> =
             DATA.iter().filter(|n| history || !TRACES.contains(n)).map(|n| ((*n).into(), true)).collect();
         for folder in FOLDERS.iter().filter(|_| media) {
-            walk(folder, &mut files);
+            walk(data_dir(), folder, &mut files);
         }
         for (name, small) in files {
             let Ok(mut file) = File::open(data_dir().join(&name)) else { continue };
@@ -143,15 +143,31 @@ pub fn backup(to: &Path, history: bool, media: bool) -> Result<u64, String> {
     result
 }
 
-fn walk(folder: &str, out: &mut Vec<(String, bool)>) {
-    for entry in fs::read_dir(data_dir().join(folder)).into_iter().flatten().flatten() {
+fn walk(root: &Path, folder: &str, out: &mut Vec<(String, bool)>) {
+    for entry in fs::read_dir(root.join(folder)).into_iter().flatten().flatten() {
         let name = format!("{folder}/{}", entry.file_name().to_string_lossy());
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => walk(&name, out),
+            Ok(kind) if kind.is_dir() => walk(root, &name, out),
             Ok(kind) if kind.is_file() => out.push((name, folder.starts_with("extensions"))),
             _ => {}
         }
     }
+}
+
+/// Copie réglages, favoris, tâches et bibliothèques vers un autre profil.
+pub fn duplicate(from: &Path, to: &Path) -> io::Result<()> {
+    let mut files: Vec<(String, bool)> = COPIED.iter().map(|n| ((*n).into(), true)).collect();
+    for folder in FOLDERS {
+        walk(from, folder, &mut files);
+    }
+    for (name, _) in files {
+        let (from, to) = (from.join(&name), to.join(&name));
+        if from.exists() {
+            fs::create_dir_all(to.parent().unwrap_or(&to))?;
+            fs::copy(from, to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Sauvegarde vérifiée, prête à remplacer les données actuelles.

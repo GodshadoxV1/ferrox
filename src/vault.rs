@@ -204,10 +204,18 @@ mod system {
     }
 
     const SERVICE: &str = "Ferrox";
-    const ACCOUNT: &str = "Coffre des mots de passe";
+    /// Une clé par profil. Celle du principal garde le nom qu'elle a toujours eu.
+    fn account() -> String {
+        match crate::profiles::current() {
+            0 => "Coffre des mots de passe".into(),
+            id => format!("Coffre des mots de passe, profil {id}"),
+        }
+    }
+
     const NOT_FOUND: i32 = -25_300;
 
     pub fn load() -> Result<Option<[u8; 32]>, String> {
+        let account = account();
         let (mut len, mut data) = (0u32, std::ptr::null_mut());
         // Les longueurs décrivent des chaînes valides ; le système alloue `data`, rendu juste après.
         let status = unsafe {
@@ -215,8 +223,8 @@ mod system {
                 std::ptr::null(),
                 SERVICE.len() as u32,
                 SERVICE.as_ptr(),
-                ACCOUNT.len() as u32,
-                ACCOUNT.as_ptr(),
+                account.len() as u32,
+                account.as_ptr(),
                 &mut len,
                 &mut data,
                 std::ptr::null_mut(),
@@ -234,13 +242,14 @@ mod system {
     }
 
     pub fn keep(key: &[u8; 32]) -> Result<(), String> {
+        let account = account();
         let status = unsafe {
             SecKeychainAddGenericPassword(
                 std::ptr::null(),
                 SERVICE.len() as u32,
                 SERVICE.as_ptr(),
-                ACCOUNT.len() as u32,
-                ACCOUNT.as_ptr(),
+                account.len() as u32,
+                account.as_ptr(),
                 32,
                 key.as_ptr().cast(),
                 std::ptr::null_mut(),

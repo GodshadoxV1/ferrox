@@ -5,6 +5,7 @@ use crate::{
     focus::Phase,
     keys, modules,
     nav::{self, Suggestion},
+    profiles::Profile,
     shield::{self, Counts},
     store::{Config, Group, Link, Space, Store, luminance},
     vault::Login,
@@ -91,6 +92,7 @@ pub fn icon(name: &str) -> String {
         "info" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 7.500v3.500M8 5v.1",
         "oeil" => "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "batterie" => "M2.500 5h9.500v6H2.500ZM14 7v2",
+        "profil" => "M8 2.500a2.750 2.750 0 1 0 0 5.500 2.750 2.750 0 0 0 0-5.500M3 13.500c.4-2.700 2.400-4 5-4s4.600 1.300 5 4",
         "poubelle" => "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500M7 7v3.500M9 7v3.500",
         "cible" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "coeur" => {
@@ -706,6 +708,7 @@ pub fn menu(config: &Config, closed: bool) -> Menu {
         ("prive", "mask", "Nouvel onglet privé"),
         ("rouvrir", "history", "Rouvrir l’onglet fermé"),
         ("menu-espaces", "couches", "Espaces de travail…"),
+        ("menu-profils", "profil", "Profils…"),
         ("", "", ""),
         ("page:history", "history", "Historique"),
         ("page:bookmarks", "star", "Favoris"),
@@ -833,6 +836,19 @@ pub fn space_menu(spaces: &[Space], current: u32) -> Menu {
         );
     }
     menu.row("espace-plus", "plus", "Nouvel espace", "", "");
+    menu
+}
+
+pub fn profile_menu(profiles: &[Profile], current: u32) -> Menu {
+    let mut menu = Menu::new();
+    for profile in profiles {
+        let image = if profile.id == current { "coche" } else { "profil" };
+        let more = if profile.open && profile.id != current { "ouvert" } else { "" };
+        menu.row("profil", image, &profile.name, &format!(r#"data-id="{}""#, profile.id), more);
+    }
+    menu.sep();
+    menu.row("profil-plus", "plus", "Nouveau profil", "", "");
+    menu.row("profil-gerer", "gear", "Gérer les profils", "", "");
     menu
 }
 
@@ -1027,7 +1043,7 @@ mod tests {
             ..Default::default()
         };
         let tab = TabInfo { group: 1, ..tab };
-        let facts = crate::settings::Facts { editing: "+".into(), engine: EVIL.into(), ..Default::default() };
+        let facts = crate::settings::Facts { editing: "+".into(), engine: EVIL.into(), profiles: vec![Profile { id: 1, name: EVIL.into(), open: false }], profile_said: EVIL.into(), list_said: EVIL.into(), ..Default::default() };
         let html = [
             tab_row(&store.config, &[&tab], 1, from_ref(&group), from_ref(&space), 1),
             tab_column(&[&tab], 1, from_ref(&group), from_ref(&space), 1),
@@ -1045,6 +1061,7 @@ mod tests {
                 &[(EVIL.to_owned(), 2)].into(),
             )
             .html,
+            profile_menu(&[Profile { id: 1, name: EVIL.into(), open: true }], 0).html,
             permission_band(EVIL, EVIL),
             auth_band(EVIL),
             crate::widgets::page(&store, &live, false),

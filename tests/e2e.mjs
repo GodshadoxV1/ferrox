@@ -2,7 +2,7 @@
 // Usage : node tests/e2e.mjs <exécutable> [port] [options Chromium…]
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync, mkdirSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
@@ -494,6 +494,27 @@ await check("importe des favoris exportés, avec leurs dossiers", async () => {
   await click(SET, '[data-a="import-oui"]');
   await until("réponse", () => js(SET, `/Favoris : 2 ajoutés/.test(document.querySelector("#retour-import").textContent)`));
   assert.match(await top(`document.querySelector("#favoris").textContent`), /Importé(?!.*Dev)/);
+});
+await check("profils : fenêtre et données à part, suppression seulement une fois fermé", async () => {
+  const profils = join(data, "Profils");
+  await click(SET, '[data-a="profil-plus"]');
+  const id = await until("dossier", () => existsSync(profils) && readdirSync(profils)[0]);
+  const own = join(profils, id);
+  try {
+    await until("lancé par Ferrox", () => existsSync(join(own, "Chromium")));
+    // En root (conteneur), Chromium refuse de partir sans « --no-sandbox », que Ferrox n’ajoute jamais de lui-même.
+    spawn(exe, process.argv.slice(4), { cwd: dirname(exe), env: { ...process.env, FERROX_DATA: data, FERROX_PROFIL: id, HOME: home }, stdio: "ignore" });
+    await until("profil ouvert", () => existsSync(join(own, "ouvert")) && existsSync(join(own, "reglages.json")));
+    await js(SET, "location.reload()").catch(() => {});
+    await until("marqué ouvert", () => js(SET, `document.querySelectorAll(".profil").length === 2 && !document.querySelector('[data-a="profil-moins"]')`));
+    assert.equal(JSON.parse(readFileSync(join(own, "favoris.json"))).length, 0);
+  } finally {
+    process.kill(+readlinkSync(join(own, "Chromium/SingletonLock")).split("-").pop());
+  }
+  await sleep(500);
+  await act("profil-moins", { id: +id });
+  await until("supprimé", () => !existsSync(own));
+  assert.ok(existsSync(join(data, "favoris.json")));
 });
 await check("un site ne peut ni lire ni piloter l’interface", async () => {
   await act("nouveau");

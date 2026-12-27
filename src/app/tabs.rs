@@ -2,8 +2,9 @@
 
 use super::{App, Popup, Shown, Tab, TabInfo};
 use crate::{
+    profiles,
     scheme::Msg,
-    store::{Group, SavedTab, Space},
+    store::{base_dir, Group, SavedTab, Space},
     view::{self, Menu},
 };
 use cef::*;
@@ -12,11 +13,12 @@ impl App {
     pub(super) fn tab_message(&mut self, browser: i32, msg: &Msg) -> bool {
         let id = msg.id;
         match msg.a.as_str() {
-            "menu" | "menu-espaces" | "menu-site" | "menu-onglet" | "menu-groupe" => {
+            "menu" | "menu-espaces" | "menu-site" | "menu-profils" | "menu-onglet" | "menu-groupe" => {
                 let shown = match msg.a.as_str() {
                     "menu" => Shown::Main,
                     "menu-espaces" => Shown::Spaces,
                     "menu-onglet" => Shown::Tab(id),
+                    "menu-profils" => Shown::Profiles,
                     "menu-site" => {
                         self.tally();
                         Shown::Site
@@ -172,6 +174,7 @@ impl App {
                 let tab = self.tabs.iter().find(|t| t.info.id == *id);
                 tab.map(|t| view::tab_menu(&t.info, &self.groups, &self.spaces)).unwrap_or_default()
             }
+            Shown::Profiles => view::profile_menu(&profiles::list(base_dir()), profiles::current()),
             Shown::Site => match self.tabs.iter().find(|t| t.info.id == self.active) {
                 Some(tab) => {
                     let none = Default::default();
