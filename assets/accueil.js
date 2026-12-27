@@ -52,6 +52,46 @@
     }
   };
   const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000), luck = Math.random();
+  const LANG = root.lang === "en" ? "en-GB" : "fr-FR";
+  const iso = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  // Décalage en mois de chaque calendrier : il survit au rendu suivant.
+  const months = new Map();
+  const month = (el) => {
+    const box = el.closest(".widget"), id = box.dataset.w, day = new Date(), here = iso(day), noted = el.dataset.notes.split(" ");
+    day.setDate(1);
+    day.setMonth(day.getMonth() + (months.get(id) || 0));
+    box.querySelector(".mois-nom span").textContent = day.toLocaleDateString(LANG, { month: "long", year: "numeric" });
+    const name = (n) => new Date(2024, 0, 1 + n).toLocaleDateString(LANG, { weekday: "narrow" }); // le 1er janvier 2024 est un lundi
+    const cells = [...Array(7)].map((_, n) => `<span class="nom">${name(n)}</span>`), wanted = day.getMonth();
+    cells.push(..."_".repeat((day.getDay() + 6) % 7).split("").map(() => "<span></span>"));
+    for (; day.getMonth() === wanted; day.setDate(day.getDate() + 1)) {
+      const at = iso(day);
+      cells.push(`<button data-jour-note="${at}" class="${at === here ? "ici" : ""}${noted.includes(at) ? " note-ici" : ""}"${at === here ? ' aria-current="date"' : ""}>${day.getDate()}</button>`);
+    }
+    el.innerHTML = cells.join("");
+  };
+  document.addEventListener("click", (e) => {
+    const turn = e.target.closest("[data-mois]"), day = e.target.closest("[data-jour-note]"), box = e.target.closest(".widget");
+    if (turn) { months.set(box.dataset.w, (months.get(box.dataset.w) || 0) + +turn.dataset.mois); month(box.querySelector(".mois")); }
+    const field = day && box.querySelector("[type=date]");
+    if (field) { field.value = day.dataset.jourNote; field.nextElementSibling.focus(); }
+  });
+  let power;
+  const battery = async () => {
+    if (!all(".batterie").length) return;
+    if (!power) {
+      power = await navigator.getBattery?.().catch(() => null) ?? {};
+      for (const type of ["levelchange", "chargingchange", "dischargingtimechange", "chargingtimechange"]) power.addEventListener?.(type, battery);
+    }
+    // Sans batterie, Chromium annonce une charge pleine, branchée, terminée depuis 0 s.
+    const none = power.level === undefined || (power.charging && power.level === 1 && power.chargingTime === 0 && power.dischargingTime === Infinity);
+    const time = power.charging ? power.chargingTime : power.dischargingTime;
+    const left = Number.isFinite(time) && time > 0 ? ` · ${Math.floor(time / 3600)} h ${two(Math.round(time / 60) % 60)}` : "";
+    for (const el of all(".batterie")) {
+      el.querySelector("b").textContent = none ? "Secteur" : `${Math.round(power.level * 100)} %`;
+      el.querySelector("span").textContent = none ? "Chargé, ou sans batterie" : (power.charging ? "En charge" : "Sur batterie") + left;
+    }
+  };
   const fill = () => {
     for (const el of all("[data-jour]")) el.textContent = new Date(`${el.dataset.jour}T12:00`).toLocaleDateString("fr-FR", { weekday: "short" });
     for (const el of all(".messages")) {
@@ -59,6 +99,11 @@
       const chosen = el.dataset.ordre === "jour" ? today % lines.length : Math.floor(luck * lines.length);
       lines.forEach((line, n) => { line.hidden = n !== chosen; });
     }
+    for (const el of all(".mois")) month(el);
+    const here = iso(new Date());
+    for (const el of all("[data-passe]")) el.hidden = el.dataset.passe < here;
+    for (const el of all("[data-date-courte]")) el.textContent = new Date(`${el.dataset.dateCourte}T12:00`).toLocaleDateString(LANG, { day: "numeric", month: "short" });
+    battery();
     for (const el of all("[data-suivi]")) {
       const goal = +el.dataset.objectif, log = el.dataset.suivi.split(" ").filter(Boolean).map((entry) => entry.split(":").map(Number));
       const days = [...Array(7)].map((_, n) => {

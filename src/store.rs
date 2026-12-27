@@ -671,6 +671,8 @@ pub struct Store {
     pub session: Session,
     pub focus: Focus,
     pub downloads: Vec<Fetched>,
+    /// Minutes par site, jour par jour (jours depuis 1970) ; tenu seulement si le widget « Temps passé » existe.
+    pub time: BTreeMap<u32, BTreeMap<String, u32>>,
 }
 
 /// Téléchargement terminé ou échoué, gardé d'une fois sur l'autre.
@@ -714,6 +716,7 @@ impl Store {
             session: read(&dir.join("session.json")),
             focus: read(&dir.join("productivite.json")),
             downloads: read(&dir.join("telechargements.json")),
+            time: read(&dir.join("temps.json")),
         }
     }
 
@@ -726,6 +729,7 @@ impl Store {
             ("productivite.json", serde_json::to_vec(&self.focus)?),
             ("telechargements.json", serde_json::to_vec(&self.downloads)?),
             ("session.json", serde_json::to_vec(&self.session)?),
+            ("temps.json", serde_json::to_vec(&self.time)?),
         ];
         for (name, data) in files {
             self.writer.send(&self.dir, name, data);
@@ -736,6 +740,12 @@ impl Store {
     /// Attend que tout soit sur le disque : avant de quitter, de sauvegarder ou de restaurer.
     pub fn flush(&self) -> Result<(), String> {
         self.writer.flush()
+    }
+
+    /// Une minute de plus sur ce site ; sept jours sont gardés.
+    pub fn spend(&mut self, day: u32, site: &str) {
+        *self.time.entry(day).or_default().entry(site.into()).or_default() += 1;
+        self.time.retain(|d, _| *d + 7 > day);
     }
 
     pub fn visit(&mut self, url: &str) {

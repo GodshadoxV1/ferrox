@@ -4,13 +4,14 @@
 //! ici, tout ce qui en revient est borné.
 
 use crate::{
-    ambiance,
+    ambiance, diag,
     focus::{self, Focus},
     homes,
     meteo::Weather,
     nav,
+    rss::Feed,
     store::{Config, Link, Store, free_id, rgb},
-    view::{esc, icon, letter},
+    view::{esc, icon, letter, size},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -86,7 +87,7 @@ pub struct Kind {
 }
 
 #[rustfmt::skip]
-pub const KINDS: [Kind; 13] = [
+pub const KINDS: [Kind; 20] = [
     Kind { id: "horloge", name: "Horloge", about: "L’heure de votre ordinateur, avec la date.", size: (12, 4), matter: "rien", align: "centre", opts: &[
         opt("forme", "Affichage", "chiffres", Field::Choice(&[("chiffres", "Chiffres"), ("aiguilles", "Aiguilles")])),
         opt("format", "Heures", "24", Field::Choice(&[("24", "24 h"), ("12", "12 h")])),
@@ -120,6 +121,18 @@ pub const KINDS: [Kind; 13] = [
         opt("objectif", "Objectif par jour", "120", Field::Range(0, 600, " min")) ] },
     Kind { id: "ambiance", name: "Ambiance", about: "Pluie, feu, vagues… plusieurs sons à la fois.", size: (7, 7), matter: "verre", align: "gauche", opts: &[] },
     Kind { id: "notes", name: "Notes", about: "Un bloc-notes, gardé sur cet ordinateur.", size: (6, 5), matter: "verre", align: "gauche", opts: &[] },
+    Kind { id: "calendrier", name: "Calendrier", about: "Le mois, et vos dates à retenir.", size: (6, 8), matter: "verre", align: "gauche", opts: &[
+        opt("agenda", "Agenda dessous", "oui", YES_NO) ] },
+    Kind { id: "flux", name: "Flux", about: "Les derniers articles d’un site, par son flux RSS ou Atom.", size: (7, 7), matter: "verre", align: "gauche", opts: &[
+        opt("adresse", "Adresse du flux", "", Field::Text("ex. https://site.fr/rss.xml")),
+        opt("nombre", "Articles", "8", Field::Range(1, 20, "")) ] },
+    Kind { id: "fichiers", name: "Téléchargements", about: "Ce qui arrive, puis les derniers fichiers reçus.", size: (6, 5), matter: "verre", align: "gauche", opts: &[] },
+    Kind { id: "batterie", name: "Batterie", about: "Charge et autonomie de l’ordinateur.", size: (5, 4), matter: "verre", align: "centre", opts: &[] },
+    Kind { id: "systeme", name: "Système", about: "Mémoire et processeur utilisés par Ferrox.", size: (5, 4), matter: "verre", align: "gauche", opts: &[] },
+    Kind { id: "temps", name: "Temps passé", about: "Minutes par site, aujourd’hui. Compté sur cet ordinateur seulement, et seulement si ce widget est présent.", size: (6, 5), matter: "verre", align: "gauche", opts: &[] },
+    Kind { id: "lien", name: "Grand bouton", about: "Un site à vous, en grand.", size: (4, 3), matter: "carte", align: "centre", opts: &[
+        opt("nom", "Nom", "Mon site", Field::Text("ex. Courrier")),
+        opt("adresse", "Adresse", "", Field::Text("ex. mail.exemple.fr")) ] },
 ];
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
@@ -279,6 +292,14 @@ pub struct Live {
     pub playing: bool,
     /// Fin de la minuterie des ambiances (secondes Unix).
     pub sound_end: u64,
+    /// Flux lus, par adresse.
+    pub feeds: HashMap<String, Feed>,
+    /// Téléchargements en cours : nom, avancement en pour cent.
+    pub downloads: Vec<(String, i32)>,
+    /// Mémoire en octets, processeur en pour cent, processus, onglets éveillés, onglets.
+    pub system: Option<(i64, f64, usize, usize, usize)>,
+    /// Jour local, compté depuis 1970.
+    pub day: u32,
 }
 
 pub fn page(store: &Store, live: &Live, private: bool) -> String {
@@ -343,8 +364,102 @@ fn content(widget: &Widget, store: &Store, live: &Live, private: bool) -> String
         "suivi" => focus::stats(widget, &store.focus),
         "ambiance" => ambiance::player(config, live),
         "notes" => notes(&store.focus),
+        "calendrier" => focus::calendar(widget, &store.focus),
+        "flux" => feed(widget, live),
+        "fichiers" => files(store, live),
+        "batterie" => format!(r#"<h3>Batterie</h3><div class="batterie">{}<b>…</b><span></span></div>"#, icon("batterie")),
+        "systeme" => system(live),
+        "temps" => time(store, live),
+        "lien" => {
+            let (name, url) = (esc(widget.get("nom")), esc(widget.get("adresse")));
+            format!(r#"<button class="grand" data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{url}"{}>{name}</button>"#, if url.is_empty() { " disabled" } else { "" })
+        }
         _ => String::new(),
     }
+}
+
+fn feed(widget: &Widget, live: &Live) -> String {
+    let url = widget.get("adresse");
+    if url.is_empty() {
+        return format!(
+            r#"<h3>Flux</h3><input class="champ" data-c="widget:{}:adresse" placeholder="Adresse du flux RSS" aria-label="Adresse du flux RSS" maxlength="300">"#,
+            widget.id
+        );
+    }
+    let Some(feed) = live.feeds.get(url) else {
+        return format!(r#"<h3>{}</h3><p class="vide-note">Lecture en cours…</p>"#, esc(nav::host(url)));
+    };
+    if !feed.error.is_empty() {
+        return format!(
+            r#"<h3>{}</h3><p class="vide-note">{}</p><button class="btn" data-a="flux">Réessayer</button>"#,
+            esc(nav::host(url)),
+            esc(&feed.error)
+        );
+    }
+    let name = if feed.title.is_empty() { nav::host(url) } else { &feed.title };
+    let mut out = format!(r#"<h3 class="coupe">{}</h3><div class="defile">"#, esc(name));
+    for (title, url) in feed.items.iter().take(widget.number("nombre") as usize) {
+        _ = write!(
+            out,
+            r#"<button class="rang article" data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{0}" title="{0}">{1}</button>"#,
+            esc(url),
+            esc(title)
+        );
+    }
+    out + "</div>"
+}
+
+fn files(store: &Store, live: &Live) -> String {
+    let mut out = String::from(r#"<h3>Téléchargements</h3><div class="defile">"#);
+    for (name, percent) in &live.downloads {
+        _ = write!(
+            out,
+            r#"<button class="rang" data-a="page:downloads"><span class="coupe">{}</span><progress max="100" value="{percent}"></progress></button>"#,
+            esc(name)
+        );
+    }
+    for file in store.downloads.iter().rev().filter(|f| !f.failed).take(10) {
+        let name = file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        _ = write!(
+            out,
+            r#"<button class="rang" data-a="page:downloads" title="{0}"><span class="coupe">{0}</span><small>{1}</small></button>"#,
+            esc(&name),
+            size(file.size)
+        );
+    }
+    if live.downloads.is_empty() && store.downloads.is_empty() {
+        out += r#"<p class="vide-note">Aucun téléchargement.</p>"#;
+    }
+    out + "</div>"
+}
+
+fn system(live: &Live) -> String {
+    let Some((memory, cpu, processes, awake, tabs)) = live.system else {
+        return r#"<h3>Système</h3><p class="vide-note">Mesure en cours…</p>"#.into();
+    };
+    format!(
+        r#"<h3>Système</h3><button class="mesures" data-a="page:tableau" title="Ouvrir le tableau de bord"><span>Mémoire<b>{}</b></span><span>Processeur<b>{cpu:.0} %</b></span><span>Processus<b>{processes}</b></span><span>Onglets éveillés<b>{awake} sur {tabs}</b></span></button>"#,
+        size(memory)
+    )
+}
+
+fn time(store: &Store, live: &Live) -> String {
+    let list = diag::spent(store, live.day);
+    let total: u32 = list.iter().map(|(_, minutes)| minutes).sum();
+    let mut out = format!(r#"<h3>Temps passé<small>{} aujourd’hui</small></h3><div class="defile">"#, focus::length(total));
+    let most = list.first().map_or(1, |(_, minutes)| (*minutes).max(1));
+    for (site, minutes) in list.into_iter().take(12) {
+        _ = write!(
+            out,
+            r#"<div class="rang"><span class="coupe">{}</span><progress max="{most}" value="{minutes}"></progress><small>{}</small></div>"#,
+            esc(site),
+            focus::length(minutes)
+        );
+    }
+    if total == 0 {
+        out += r#"<p class="vide-note">Rien encore aujourd’hui.</p>"#;
+    }
+    out + "</div>"
 }
 
 fn clock(widget: &Widget) -> String {

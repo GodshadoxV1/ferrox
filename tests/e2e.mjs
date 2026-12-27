@@ -24,6 +24,7 @@ const site = createServer((req, res) => {
   }
   if (req.url === "/deux") return html(`<title>${EVIL.replaceAll("<", "&lt;")}</title><p id=o></p><script>o.textContent=!!window.opener</script>mot mot mot`);
   if (req.url === "/compte") return html(`<title>Compte</title><form><input id=nom name=login><input id=mot type=password></form>`);
+  if (req.url === "/flux.xml") return res.end(`<rss><channel><title>Essai</title><item><title>Un &amp; deux</title><link>${base}/deux</link></item><item><title><![CDATA[Trois]]></title><link>${base}/</link></item></channel></rss>`);
   if (req.url === "/form") return html("<title>Formulaire</title><input>");
   html(`<title>Accueil test</title><a id=lien href=/deux target=_blank rel=opener>lien</a><a id=zip href=/zip>zip</a>`);
 }).listen(0, "127.0.0.1");
@@ -70,7 +71,7 @@ const type = (url, selector, value) => js(url, `(() => { const e = document.quer
 const press = (url, selector, key) => js(url, `document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true }))`);
 const visit = async (url) => { await type(TOP, "#url", url); await press(TOP, "#url", "Enter"); };
 const tabs = () => top(`[...document.querySelectorAll(".onglet .titre")].map(e => e.textContent)`);
-const act = (name) => js(TOP, `(() => { const b = document.createElement("button"); b.dataset.a = ${JSON.stringify(name)}; document.body.append(b); b.click(); b.remove(); })()`);
+const act = (name, { v = "", id = "" } = {}) => js(TOP, `(() => { const b = document.createElement("button"); b.dataset.a = ${JSON.stringify(name)}; b.dataset.v = ${JSON.stringify(v)}; b.dataset.id = "${id}"; document.body.append(b); b.click(); b.remove(); })()`);
 
 const checks = [];
 const check = async (name, run) => {
@@ -336,7 +337,7 @@ await check("pages d’accueil : créée d’un modèle, réglée, puis retour",
 await check("fonds d’écran : dépôt d’un fichier, 4K au plus, aperçu, retour au précédent", async () => {
   await act("page:settings");
   const drop = (color) => js(SET, `(async () => {
-    const c = new OffscreenCanvas(5000, 3000), g = c.getContext("2d"); g.fillStyle = "${color}"; g.fillRect(0, 0, 5000, 3000);
+    const c = new OffscreenCanvas(4200, 2400), g = c.getContext("2d"); g.fillStyle = "${color}"; g.fillRect(0, 0, 4200, 2400);
     const dt = new DataTransfer(); dt.items.add(new File([await c.convertToBlob({ type: "image/png" })], "${color}.png", { type: "image/png" }));
     document.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
   })()`);
@@ -353,6 +354,28 @@ await check("fonds d’écran : dépôt d’un fichier, 4K au plus, aperçu, ret
   await click(SET, '[data-a="fond-precedent"]');
   await until("précédent", async () => (await wall()) === "red");
   await click(SET, '[data-i="regler:wallpaper"]');
+});
+await check("nouveaux widgets : calendrier, flux, système, batterie, et tableau de bord", async () => {
+  await act("nouveau");
+  await act("page-plus", { v: "minimale" });
+  for (const kind of ["calendrier", "flux", "systeme", "batterie"]) await act("widget-plus", { v: kind });
+  await until("widgets", () => js(NEW, `document.querySelectorAll(".w-calendrier,.w-flux,.w-systeme,.w-batterie").length === 4`));
+  await until("mois", () => js(NEW, `document.querySelectorAll(".mois button").length >= 28 && !!document.querySelector(".mois .ici")`));
+  await js(NEW, `document.querySelector(".mois .ici").click(); document.querySelector('.w-calendrier [placeholder^="Ajouter"]').value = "Dentiste"`);
+  await click(NEW, '[data-a="date-plus"]');
+  await until("date notée", () => js(NEW, `/Dentiste/.test(document.querySelector(".w-calendrier .defile").textContent) && !!document.querySelector(".mois .ici.note-ici")`));
+  await js(NEW, `(() => { const i = document.querySelector(".w-flux input"); i.value = "${base}/flux.xml"; i.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await until("flux", () => js(NEW, `[...document.querySelectorAll(".w-flux .article")].map(a => a.textContent).join() === "Un & deux,Trois"`));
+  await until("mémoire", () => js(NEW, `/[1-9][\\d,]* [MG]o/.test(document.querySelector(".mesures")?.textContent ?? "")`));
+  await until("batterie", () => js(NEW, `document.querySelector(".batterie b").textContent !== "…"`));
+  await act("page:tableau");
+  const BOARD = "ferrox://tableau";
+  await until("processus", () => js(BOARD, `document.querySelectorAll(".processus tbody tr").length >= 3 && /[1-9][\\d,]* [MG]o/.test(document.querySelector(".chiffres b").textContent)`));
+  await act("fermer-actif");
+  await click(NEW, ".pages button");
+  for (const id of [3, 2]) await act("page-moins", { id });
+  await until("page retirée", () => js(NEW, `!document.querySelector(".pages button")`));
+  await act("fermer-actif");
 });
 await check("tâches et minuteur, gardés d’un onglet à l’autre", async () => {
   await act("nouveau");

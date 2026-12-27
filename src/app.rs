@@ -9,6 +9,7 @@ pub use home::closed_now;
 
 use crate::{
     archive::{self, Restore},
+    diag,
     downloads::Download,
     engine, ext,
     focus::Phase,
@@ -98,6 +99,8 @@ pub enum Ev {
     Done(Box<dyn FnOnce(&mut App) + Send>),
     City(String, Vec<u8>),
     Weather(String, Weather),
+    /// Nouvelle mesure de la mémoire et du processeur.
+    Pulse,
     Timer,
     Quiet,
     Prefs,
@@ -445,6 +448,12 @@ pub(crate) struct App {
     goal: Option<String>,
     /// Décalage de l'heure locale, en minutes, et dernière heure vue.
     clock: (Option<i64>, Option<u32>),
+    /// Processus de Chromium à la dernière mesure, et taille de son cache.
+    processes: Vec<diag::Process>,
+    cache: Option<u64>,
+    pulsing: bool,
+    /// Présent seulement pendant qu'une page montre les mesures.
+    manager: Option<TaskManager>,
     toast: String,
     toasts: u32,
     /// Genre de fichiers et recherche de la page des téléchargements.
@@ -513,6 +522,10 @@ impl App {
             sources: Vec::new(),
             goal: None,
             clock: (None, None),
+            processes: Vec::new(),
+            cache: None,
+            pulsing: false,
+            manager: None,
             toast: String::new(),
             toasts: 0,
             dl_view: Default::default(),
@@ -740,9 +753,14 @@ impl App {
                 self.turn_home();
                 self.turn_wall();
                 self.ask_weather();
+                self.spend();
                 later(Ev::Tick, 60_000);
             }
             Ev::Idle(id) => self.sleep(id),
+            Ev::Pulse => {
+                self.pulsing = false;
+                self.pulse();
+            }
         }
     }
 
@@ -1034,6 +1052,7 @@ impl App {
         (tab.used, tab.seen) = (Instant::now(), now());
         let blank = tab.page() == Some("newtab");
         let view = tab.view.clone();
+        self.pulse();
         self.show_url(true);
         if blank {
             self.top.focus("url");
@@ -1351,6 +1370,7 @@ impl App {
             Some("history") => view::history(&self.store),
             Some("bookmarks") => view::bookmarks(&self.store),
             Some("downloads") => self.downloads_page(),
+            Some("tableau") => self.dashboard(),
             _ => return,
         };
         let mut regions = HashMap::from([("contenu", html)]);
@@ -1765,6 +1785,16 @@ impl App {
                         "newtab" if self.store.config.wall_every == "onglet" => self.next_wall(),
                         "passwords" => _ = self.open_vault(),
                         "downloads" => self.seen(),
+                        "tableau" => {
+                            let weigh = || {
+                                let dir = data_dir().join("Chromium/Default");
+                                ["Cache", "Code Cache", "GPUCache"].iter().map(|name| diag::weigh(&dir.join(name))).sum()
+                            };
+                            background(weigh, |app, size| {
+                                app.cache = Some(size);
+                                app.render_pages("tableau");
+                            });
+                        }
                         "settings" | "welcome" => {
                             std::thread::spawn(|| emit(Ev::PrismSeen(prism::find().is_some())));
                         }
@@ -1777,6 +1807,7 @@ impl App {
                         self.patch_script(from, &script);
                     }
                     self.ask_weather();
+                    self.pulse();
                     if page == "newtab" && std::mem::take(&mut self.edit) {
                         self.patch_script(from, "F.edition(true)");
                     }
@@ -1956,6 +1987,7 @@ impl App {
             "hist-vider-oui" => {
                 self.store.history.clear();
                 self.store.session.closed.clear();
+                self.store.time.clear();
                 if let Some(cookies) = cookie_manager_get_global_manager(None) {
                     cookies.delete_cookies(None, None, None);
                 }
@@ -1978,8 +2010,14 @@ impl App {
                 });
                 self.render_settings();
             }
+            "endormir" => {
+                self.sleep(msg.id);
+                self.refresh();
+                self.measure();
+            }
             "fuseau" => {
                 self.clock.0 = msg.v.parse().ok();
+                self.live.day = self.today();
                 self.turn_home();
                 self.turn_wall();
             }

@@ -89,6 +89,7 @@ pub fn icon(name: &str) -> String {
         "archive" => "M2.500 3h11v3h-11zM3.500 6v7h9V6M6.500 8.500h3",
         "info" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 7.500v3.500M8 5v.1",
         "oeil" => "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
+        "batterie" => "M2.500 5h9.500v6H2.500ZM14 7v2",
         "cible" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "coeur" => {
             "M8 13.500C2 9.500 2 6.500 3.200 4.800 4.600 3 7 3.300 8 5.300c1-2 3.400-2.300 4.800-.5C14 6.500 14 9.500 8 13.500"
@@ -97,6 +98,7 @@ pub fn icon(name: &str) -> String {
         "son" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M12.500 4a5.500 5.500 0 0 1 0 8",
         "tab" => "M2.500 4.500h11v8h-11zM2.500 7h11M7 4.500V7",
         "sablier" => "M4.500 2.500h7M4.500 13.500h7M5.500 2.500c0 3 5 3.500 5 5.500s-5 2.500-5 5.500M10.500 2.500c0 3-5 3.500-5 5.500s5 2.500 5 5.500",
+        "feuille" => "M3 13c0-7 4-10 10.500-10C13.500 9.500 10.500 13 6 12M3 13.500 9 7",
         "manette" => "M4.500 5h7a3 3 0 0 1 3 3.500c0 2-.6 3.500-1.800 3.500-1 0-1.500-1.500-2.200-1.500h-5c-.7 0-1.200 1.500-2.200 1.500-1.200 0-1.800-1.500-1.800-3.500a3 3 0 0 1 3-3.500M5 7v2.500M3.700 8.200h2.600M10.800 7.500v.1M11.800 9v.1",
         "commande" => "m4 4.500 3.500 3.500L4 11.500M8.500 12h4",
         "soleil" => {
@@ -203,13 +205,14 @@ pub fn classes(config: &Config, view: &str) -> String {
     out
 }
 
-pub const PAGES: [(&str, &str); 9] = [
+pub const PAGES: [(&str, &str); 10] = [
     ("newtab", "Nouvel onglet"),
     ("settings", "Réglages"),
     ("history", "Historique"),
     ("bookmarks", "Favoris"),
     ("downloads", "Téléchargements"),
     ("passwords", "Mots de passe"),
+    ("tableau", "Tableau de bord"),
     ("welcome", "Bienvenue"),
     ("focus", "Concentration"),
     ("error", "Page indisponible"),
@@ -795,7 +798,7 @@ pub const BRAND: &str =
 /// En-tête commun : nom, puis pages internes en onglets. Le titre reste pour les lecteurs d'écran.
 pub fn page_head(here: &str) -> String {
     let title = PAGES.iter().find(|p| p.0 == here).map_or("", |p| p.1);
-    let links: String = PAGES[1..6]
+    let links: String = PAGES[1..7]
         .iter()
         .map(|(id, name)| {
             let class = if *id == here { r#" class="ici" aria-current="page""# } else { "" };
@@ -952,6 +955,14 @@ mod tests {
             .collect();
         store.focus.add_task(EVIL);
         store.focus.notes = EVIL.into();
+        store.focus.add_event("2026-01-01", EVIL);
+        store.time.entry(0).or_default().insert(EVIL.into(), 3);
+        let feed = crate::rss::Feed { title: EVIL.into(), items: vec![(EVIL.into(), EVIL.into())], error: String::new() };
+        let live = crate::widgets::Live {
+            feeds: [(EVIL.to_owned(), feed)].into(),
+            downloads: vec![(EVIL.into(), 3)],
+            ..Default::default()
+        };
         let tab = TabInfo { group: 1, ..tab };
         let facts = crate::settings::Facts { editing: "+".into(), engine: EVIL.into(), ..Default::default() };
         let html = [
@@ -967,6 +978,7 @@ mod tests {
             engine_band(EVIL),
             permission_band(EVIL, EVIL),
             auth_band(EVIL),
+            crate::widgets::page(&store, &live, false),
             crate::widgets::page(&store, &Default::default(), false),
             error(EVIL, EVIL, true),
             focus_page(EVIL, 1),

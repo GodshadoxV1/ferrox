@@ -3,6 +3,7 @@
 mod ambiance;
 mod app;
 mod archive;
+mod diag;
 mod downloads;
 mod engine;
 mod ext;
@@ -20,6 +21,7 @@ mod nav;
 mod net;
 mod palette;
 mod prism;
+mod rss;
 mod scheme;
 mod settings;
 mod shield;

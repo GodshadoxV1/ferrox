@@ -9,13 +9,15 @@ use crate::{
 use std::fmt::Write;
 
 /// Sons fournis : identifiant, nom, icône.
-pub const SOUNDS: [(&str, &str, &str); 10] = [
+pub const SOUNDS: [(&str, &str, &str); 12] = [
     ("pluie", "Pluie", "pluie"),
     ("orage", "Orage", "orage"),
     ("vagues", "Vagues", "vagues"),
     ("riviere", "Rivière", "drop"),
     ("vent", "Vent", "brume"),
     ("feu", "Feu de bois", "feu"),
+    ("foret", "Forêt", "feuille"),
+    ("cafe", "Café", "tasse"),
     ("nuit", "Nuit d’été", "lune"),
     ("ventilateur", "Ventilateur", "gear"),
     ("brun", "Bruit brun", "onde"),
@@ -23,7 +25,9 @@ pub const SOUNDS: [(&str, &str, &str); 10] = [
 ];
 
 /// Mélanges fournis.
-pub const MIXES: [(&str, &[(&str, u32)]); 4] = [
+pub const MIXES: [(&str, &[(&str, u32)]); 6] = [
+    ("Sous-bois", &[("foret", 65), ("vent", 25), ("riviere", 20)]),
+    ("Terrasse", &[("cafe", 65), ("pluie", 25)]),
     ("Soir de pluie", &[("pluie", 70), ("feu", 45)]),
     ("Bord de mer", &[("vagues", 75), ("vent", 25)]),
     ("Bivouac", &[("feu", 60), ("nuit", 45), ("riviere", 20)]),

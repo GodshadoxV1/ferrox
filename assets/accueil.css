@@ -137,3 +137,31 @@
 .par-tache { width: 100%; margin: 8px 0 0; padding: 0; list-style: none; font-size: .86em; overflow-y: auto; }
 .par-tache li { display: flex; gap: 8px; padding: 2px 0; }
 .par-tache span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Calendrier, flux, mesures ---------------------------------------------- */
+.widget:is(.w-calendrier, .w-flux, .w-fichiers, .w-systeme, .w-temps) { align-items: stretch; }
+.mois-nom { align-items: center !important; text-transform: capitalize; }
+.mois-nom span { flex: 1; text-align: center; }
+.mois { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; font-size: .88em; text-align: center; font-variant-numeric: tabular-nums; }
+.mois .nom { opacity: .6; padding: 3px 0; }
+.mois button { padding: 4px 0; border-radius: var(--petit); position: relative; }
+.mois button:hover { background: var(--survol); }
+.mois .ici { background: var(--accent); color: var(--sur-accent); }
+.mois .note-ici::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; }
+.w-calendrier .tache .corps { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.w-calendrier .commandes { flex: none; }
+.w-calendrier [type=date] { flex: 0 0 44px; width: 44px; padding: 0 12px; color: transparent; }
+.w-calendrier [type=date]:valid:focus { color: inherit; flex-basis: 128px; }
+.w-calendrier .commandes .champ { padding-block: 0; }
+.w-calendrier .commandes [id^=texte] { flex: 1 1 0; width: 0; }
+.widget .article { height: auto; min-height: 34px; padding: 6px 8px; white-space: normal; line-height: 1.35; }
+.widget .rang .coupe { flex: 1; }
+.widget .rang progress { width: 26%; }
+.widget .rang small { opacity: .7; white-space: nowrap; }
+.batterie { display: grid; justify-items: center; gap: 2px; }
+.batterie svg { width: 28px; height: 28px; color: var(--accent); }
+.batterie b { font-size: 1.7em; line-height: 1.1; }
+.batterie span { font-size: .88em; opacity: .75; }
+.mesures { display: grid; gap: 6px; width: 100%; text-align: left; }
+.mesures span { display: flex; justify-content: space-between; opacity: .85; }
+.grand { width: 100%; flex: 1; font-size: 1.3em; font-weight: 600; }

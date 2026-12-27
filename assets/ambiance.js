@@ -121,6 +121,44 @@
       k.sway(level.gain, 3.1, .15);
       k.every(40, 420, () => k.burst(false, random(.15, .9), .001, random(.01, .06), k.filter("bandpass", random(1200, 5200), 1.5)));
     },
+    foret: (k) => {
+      const leaves = k.gain(.3);
+      k.hiss(false, k.filter("bandpass", 2600, .5), leaves);
+      k.sway(leaves.gain, 8, .14);
+      k.hiss(true, k.filter("lowpass", 380), k.gain(.3));
+      // Chant d'oiseau : quelques notes glissées, chaque fois différentes.
+      const bird = () => {
+        const voice = context.createOscillator(), shape = k.gain(0), base = random(2300, 4200), notes = Math.round(random(2, 6));
+        k.chain(voice, shape, k.out);
+        let at = context.currentTime + .02;
+        for (let i = 0; i < notes; i++) {
+          const length = random(.05, .16), from = base * random(.85, 1.2);
+          voice.frequency.setValueAtTime(from, at);
+          voice.frequency.exponentialRampToValueAtTime(from * random(.75, 1.4), at + length);
+          shape.gain.setValueAtTime(0, at);
+          shape.gain.linearRampToValueAtTime(random(.02, .07), at + length * .3);
+          shape.gain.linearRampToValueAtTime(0, at + length);
+          at += length + random(.03, .14);
+        }
+        voice.start(); voice.stop(at + .05);
+        voice.onended = () => shape.disconnect();
+      };
+      k.every(900, 5200, bird);
+    },
+    cafe: (k) => {
+      // Brouhaha : plusieurs voix sans paroles, chacune à son rythme.
+      for (const [tone, seconds] of [[260, 1.3], [420, .9], [640, 1.7], [980, 1.1]]) {
+        const band = k.filter("bandpass", tone, 2.4), level = k.gain(.34);
+        k.hiss(true, band, level);
+        k.sway(level.gain, seconds, .2);
+        k.sway(band.frequency, seconds * 2.3, tone * .2);
+      }
+      k.hiss(false, k.filter("bandpass", 1500, .6), k.gain(.035));
+      // Vaisselle.
+      k.every(1800, 9000, () => { for (let i = 0; i < random(1, 3); i++) k.burst(false, random(.1, .45), .001, random(.05, .18), k.filter("bandpass", random(3200, 6800), 18)); });
+      // Machine à expresso.
+      k.every(25_000, 60_000, () => k.burst(false, .16, 1.2, random(3, 6), k.filter("bandpass", 3400, .8)));
+    },
     nuit: (k) => {
       k.hiss(true, k.filter("lowpass", 500), k.gain(.25));
       for (const [tone, from, to] of [[4300, 700, 1300], [4900, 1100, 2600], [3700, 1700, 4200]]) {

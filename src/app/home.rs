@@ -4,13 +4,16 @@ use super::{App, Band, Ev, NEWTAB, Tab, emit, json, later, run_in_tab};
 use crate::{
     ambiance,
     homes,
+    diag,
+    downloads::Download,
     focus::Phase,
     meteo::{self, Weather},
-    net,
+    nav, net,
+    rss::{self, Feed},
     scheme::{self, Msg},
     shield,
     store::{Mix, Sound, Wall, free_id, now},
-    view,
+    view::{self, TabInfo},
     widgets::{self, Layout, Widget},
 };
 use cef::*;
@@ -95,7 +98,7 @@ impl App {
                     self.home_changed(true);
                 }
             }
-            "meteo" => {
+            "meteo" | "flux" => {
                 self.asked.clear();
                 self.live.weather.retain(|_, w| w.error.is_none());
                 self.home_changed(false);
@@ -118,6 +121,16 @@ impl App {
             }
             "tache-moins" => {
                 self.store.focus.tasks.retain(|t| t.id != msg.id);
+                self.home_changed(false);
+            }
+            "date-plus" => {
+                // Le champ de date n'a pas de saut de ligne : la première ligne est la date.
+                let (day, text) = v.split_once('\n').unwrap_or((v, ""));
+                self.store.focus.add_event(day, text);
+                self.home_changed(false);
+            }
+            "date-moins" => {
+                self.store.focus.events.retain(|e| e.id != msg.id);
                 self.home_changed(false);
             }
             "tache-choix" => {
@@ -290,7 +303,7 @@ impl App {
                         widget.set(key, v);
                     }
                     self.home_changed(false);
-                    if key == "ville" {
+                    if matches!(key, "ville" | "adresse") {
                         self.ask_weather();
                     }
                 } else {
@@ -351,6 +364,7 @@ impl App {
     /// `structure` : redessiner aussi les réglages, qui listent les widgets et les fonds.
     pub(super) fn home_changed(&mut self, structure: bool) {
         self.restyle();
+        self.pulse();
         if structure {
             self.render_settings();
         }
@@ -386,6 +400,7 @@ impl App {
         if !shown {
             return;
         }
+        self.ask_feeds();
         let visible = self.store.config.widgets.iter().filter(|w| w.kind == "meteo" && !w.off);
         let cities: Vec<String> = visible.map(|w| w.get("ville").to_owned()).filter(|c| !c.is_empty()).collect();
         for city in cities {
@@ -395,6 +410,108 @@ impl App {
                 self.requests.extend(net::get(&url, move |body| emit(Ev::City(city, body))));
             }
         }
+    }
+
+    fn ask_feeds(&mut self) {
+        let visible = self.store.config.widgets.iter().filter(|w| w.kind == "flux" && !w.off);
+        let urls: Vec<String> = visible.map(|w| w.get("adresse").trim().to_owned()).filter(|u| !u.is_empty()).collect();
+        for url in urls {
+            if self.asked.get(&url).is_some_and(|at| now() <= at + WEATHER_AGE) {
+                continue;
+            }
+            self.asked.insert(url.clone(), now());
+            let target = if url.contains("://") { url.clone() } else { format!("https://{url}") };
+            if !(target.starts_with("https://") || target.starts_with("http://")) {
+                let error = "Seules les adresses http et https sont acceptées.".into();
+                self.live.feeds.insert(url, Feed { error, ..Feed::default() });
+                self.render_pages("newtab");
+                continue;
+            }
+            self.requests.extend(net::get(&target, move |body| {
+                let feed = rss::parse(&body);
+                emit(Ev::Done(Box::new(move |app| {
+                    app.live.feeds.insert(url, feed);
+                    app.requests.retain(|r| r.request_status() == UrlrequestStatus::IO_PENDING);
+                    app.render_pages("newtab");
+                })));
+            }));
+        }
+    }
+
+    // ------------------------------------------------------------ mesures
+
+    /// Un widget de cette sorte est visible sur la page affichée.
+    fn shows(&self, kind: &str) -> bool {
+        self.store.config.widgets.iter().any(|w| w.kind == kind && !w.off)
+    }
+
+    /// Mesure toutes les 3 s, tant que l'onglet affiché en montre le résultat.
+    pub(super) fn pulse(&mut self) {
+        let wanted = match self.current().and_then(|t| t.page()) {
+            Some("tableau") => true,
+            Some("newtab") => self.shows("systeme"),
+            _ => false,
+        };
+        if !wanted {
+            self.manager = None;
+        } else if !self.pulsing {
+            self.pulsing = true;
+            self.measure();
+            later(Ev::Pulse, 3_000);
+        }
+    }
+
+    pub(super) fn measure(&mut self) {
+        let tabs: Vec<(i32, u32)> =
+            self.tabs.iter().filter_map(|t| t.browser.as_ref().map(|b| (b.identifier(), t.info.id))).collect();
+        if self.manager.is_none() {
+            self.manager = task_manager_get();
+        }
+        self.processes = self.manager.as_ref().map(|m| diag::read(m, &tabs)).unwrap_or_default();
+        self.live.system = (diag::memory(&self.processes) > 0).then(|| {
+            let awake = self.tabs.iter().filter(|t| !t.info.asleep).count();
+            (diag::memory(&self.processes), diag::cpu(&self.processes), self.processes.len(), awake, self.tabs.len())
+        });
+        self.render_pages("tableau");
+        if self.shows("systeme") {
+            self.render_pages("newtab");
+        }
+    }
+
+    pub(super) fn dashboard(&self) -> String {
+        let tabs: Vec<&TabInfo> = self.tabs.iter().map(|t| &t.info).collect();
+        let downloads: Vec<Download> = self.downloads.iter().map(|d| d.0.clone()).collect();
+        diag::page(
+            &self.store,
+            &diag::Facts {
+                processes: &self.processes,
+                tabs: &tabs,
+                downloads: &downloads,
+                cache: self.cache,
+                blocked: shield::BLOCKED.load(Relaxed),
+                day: self.live.day,
+            },
+        )
+    }
+
+    /// Jour local, compté depuis 1970.
+    pub(super) fn today(&self) -> u32 {
+        (now() as i64 + self.clock.0.unwrap_or(0) * 60).div_euclid(86_400) as u32
+    }
+
+    /// Appelé chaque minute : compte la minute au site affiché, si quelqu'un le regarde.
+    /// shortcut: précis à la minute près ; mesurer chaque changement d'onglet si cela ne suffit plus.
+    pub(super) fn spend(&mut self) {
+        self.live.day = self.today();
+        let wanted = homes::all_widgets(&self.store.config).any(|w| w.kind == "temps" && !w.off);
+        let watched = self.window.as_ref().is_some_and(|w| w.is_active() != 0);
+        let Some(tab) = self.current().filter(|t| wanted && watched && !t.info.private) else { return };
+        if !tab.info.url.starts_with("http") {
+            return;
+        }
+        let site = nav::host(&tab.info.url).trim_start_matches("www.").to_owned();
+        self.store.spend(self.live.day, &site);
+        self.save_soon();
     }
 
     pub(super) fn city(&mut self, city: String, body: &[u8]) {

@@ -396,3 +396,15 @@ p.alerte { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent); 
 #apercu > :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
 #apercu > div { position: absolute; left: 50%; bottom: 28px; translate: -50% 0; display: flex; gap: 8px; padding: 8px; border-radius: 99px; background: var(--barre); }
 .depot::after { content: "Déposez vos fonds d’écran"; position: fixed; inset: 12px; z-index: 9; display: grid; place-items: center; font-size: 20px; font-weight: 600; color: var(--texte); background: color-mix(in srgb, var(--barre) 88%, transparent); border: 2px dashed var(--accent); border-radius: calc(var(--rayon) * 2); pointer-events: none; }
+
+/* Tableau de bord --------------------------------------------------------- */
+.chiffres { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 26px; }
+.chiffres > div { display: grid; gap: 3px; padding: 14px 16px; background: var(--champ); border: var(--bord) solid var(--trait); border-radius: var(--rayon); }
+.chiffres :is(span, small) { color: var(--doux); }
+.chiffres b { font-size: 23px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.processus { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.processus th { text-align: left; font-weight: 600; color: var(--doux); padding: 8px 6px; }
+.processus td { padding: 0 6px; height: 40px; border-top: 1px solid var(--trait); font-variant-numeric: tabular-nums; }
+.processus :is(th, td):nth-child(2) { width: 130px; }
+.processus :is(th, td):nth-child(n + 3) { width: 104px; text-align: right; }
+.processus :is(th, td):last-child { width: 46px; }

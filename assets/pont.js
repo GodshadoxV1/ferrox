@@ -143,7 +143,7 @@
     const canvas = new OffscreenCanvas(Math.round(image.width * scale), Math.round(image.height * scale));
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
     image.close();
-    return new File([await canvas.convertToBlob({ type: "image/webp", quality: .92 })], file.name, { type: "image/webp" });
+    return new File([await canvas.convertToBlob({ type: "image/jpeg", quality: .93 })], file.name, { type: "image/jpeg" }); // WebP figerait la page plusieurs secondes
   };
   const readable = async (file) => {
     const image = await createImageBitmap(file).catch(() => null);

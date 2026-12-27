@@ -165,10 +165,15 @@ pub fn renumber(config: &mut Config) {
     }
 }
 
+/// Widgets de toutes les pages, celle affichée d'abord.
+pub fn all_widgets(config: &Config) -> impl Iterator<Item = &Widget> {
+    let elsewhere = config.homes.iter().filter(|h| h.id != config.home_id).flat_map(|h| &h.widgets);
+    config.widgets.iter().chain(elsewhere)
+}
+
 /// Widget d'un minuteur, sur n'importe quelle page.
 pub fn widget(config: &Config, id: u32) -> Option<&Widget> {
-    let elsewhere = config.homes.iter().filter(|h| h.id != config.home_id).flat_map(|h| &h.widgets);
-    config.widgets.iter().chain(elsewhere).find(|w| w.id == id)
+    all_widgets(config).find(|w| w.id == id)
 }
 
 /// Réglages tels que les voit la page Nouvel onglet : son thème passe avant celui du navigateur.

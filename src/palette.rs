@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Commandes simples : action, nom, et mots qui la font trouver aussi.
-pub const COMMANDS: [(&str, &str, &str); 33] = [
+pub const COMMANDS: [(&str, &str, &str); 34] = [
     ("nouveau", "Nouvel onglet", ""),
     ("prive", "Nouvel onglet privé", "incognito navigation privée"),
     ("rouvrir", "Rouvrir l’onglet fermé", "restaurer"),
@@ -28,6 +28,7 @@ pub const COMMANDS: [(&str, &str, &str); 33] = [
     ("ambiance", "Lire ou arrêter l’ambiance sonore", "musique sons pluie"),
     ("page:history", "Historique", "onglets fermés"),
     ("page:bookmarks", "Favoris", "marque-pages"),
+    ("page:tableau", "Tableau de bord", "memoire processeur ram cpu gestionnaire de taches diagnostic statistiques"),
     ("page:downloads", "Téléchargements", "fichiers"),
     ("page:passwords", "Mots de passe", "coffre comptes"),
     ("page:settings", "Réglages", "paramètres options préférences"),

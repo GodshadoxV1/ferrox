@@ -16,7 +16,7 @@ const fn action(id: &'static str, name: &'static str, default: &'static str) -> 
     Action { id, name, default }
 }
 
-pub const ACTIONS: [Action; 34] = [
+pub const ACTIONS: [Action; 35] = [
     action("nouveau", "Nouvel onglet", "Ctrl+T"),
     action("prive", "Nouvel onglet privé", "Ctrl+Maj+N"),
     action("rouvrir", "Rouvrir l’onglet fermé", "Ctrl+Maj+T"),
@@ -44,6 +44,7 @@ pub const ACTIONS: [Action; 34] = [
     action("page:history", "Historique", if MAC { "Ctrl+Y" } else { "Ctrl+H" }),
     action("page:bookmarks", "Favoris", "Ctrl+Maj+O"),
     action("page:downloads", "Téléchargements", "Ctrl+J"),
+    action("page:tableau", "Tableau de bord", "Maj+Échap"),
     action("page:settings", "Réglages", "Ctrl+,"),
     action("clair-sombre", "Clair ou sombre", ""),
     action("accueil-suivant", "Page d’accueil suivante", ""),

@@ -72,6 +72,16 @@ pub struct Entry {
     pub task: String,
 }
 
+/// Date notée dans le calendrier.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Event {
+    pub id: u32,
+    /// « 2026-12-31 » : l'ordre alphabétique est celui des dates.
+    pub day: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Focus {
@@ -82,6 +92,7 @@ pub struct Focus {
     pub notes: String,
     /// Séances de travail terminées.
     pub log: Vec<Entry>,
+    pub events: Vec<Event>,
     /// Séances depuis la dernière longue pause.
     pub cycle: u32,
 }
@@ -167,6 +178,17 @@ impl Focus {
         if !text.is_empty() && self.tasks.len() < 500 {
             let id = self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
             self.tasks.push(Task { id, text, ..Task::default() });
+        }
+    }
+
+    pub fn add_event(&mut self, day: &str, text: &str) {
+        let text: String = text.trim().chars().take(200).collect();
+        let valid = day.len() == 10
+            && day.bytes().enumerate().all(|(n, b)| if n == 4 || n == 7 { b == b'-' } else { b.is_ascii_digit() });
+        if valid && !text.is_empty() && self.events.len() < 1000 {
+            let id = self.events.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+            self.events.push(Event { id, day: day.into(), text });
+            self.events.sort_by(|a, b| a.day.cmp(&b.day));
         }
     }
 
@@ -289,6 +311,37 @@ pub fn tasks(focus: &Focus) -> String {
     out + "</div>"
 }
 
+/// Le mois est dessiné par `accueil.js`, qui connaît la date et la langue de l'ordinateur.
+pub fn calendar(widget: &Widget, focus: &Focus) -> String {
+    let days: Vec<&str> = focus.events.iter().map(|e| e.day.as_str()).collect();
+    let mut out = format!(
+        r#"<h3 class="mois-nom"><button class="x" data-mois="-1" aria-label="Mois précédent">{}</button><span></span><button class="x" data-mois="1" aria-label="Mois suivant">{}</button></h3><div class="mois" data-notes="{}"></div>"#,
+        icon("back"),
+        icon("forward"),
+        esc(&days.join(" ")),
+    );
+    if widget.get("agenda") == "oui" {
+        out += r#"<div class="defile">"#;
+        for event in &focus.events {
+            _ = write!(
+                out,
+                r#"<div class="tache" data-passe="{day}"><span class="corps"><small data-date-courte="{day}"></small> {}</span><button class="x" data-a="date-moins" data-id="{}" aria-label="Supprimer : {0}">{}</button></div>"#,
+                esc(&event.text),
+                event.id,
+                icon("x"),
+                day = esc(&event.day),
+            );
+        }
+        _ = write!(
+            out,
+            r#"</div><div class="commandes"><input id="jour-{id}" class="champ" type="date" aria-label="Date"><input id="texte-{id}" class="champ" placeholder="Ajouter une date" aria-label="Événement" maxlength="200" autocomplete="off"><button class="rond" data-a="date-plus" data-lit="jour-{id} texte-{id}" data-vider aria-label="Ajouter">{}</button></div>"#,
+            icon("plus"),
+            id = widget.id,
+        );
+    }
+    out
+}
+
 /// Les jours dépendent du fuseau de l'ordinateur : `accueil.js` les regroupe.
 pub fn stats(widget: &Widget, focus: &Focus) -> String {
     let since = now().saturating_sub(400 * 86_400);
@@ -330,6 +383,15 @@ mod tests {
         }
         assert_eq!((focus.log.len(), focus.log[0].minutes, focus.cycle), (2, 25, 0));
         assert!(focus.finish(|_| 2).is_empty());
+    }
+
+    #[test]
+    fn dates_are_checked_and_sorted() {
+        let mut focus = Focus::default();
+        for (day, text) in [("2027-01-02", "b"), ("2026-12-31", "a"), ("hier", "x"), ("2026-12-31", " "), ("2026-1-311", "x")] {
+            focus.add_event(day, text);
+        }
+        assert_eq!(focus.events.iter().map(|e| e.text.as_str()).collect::<String>(), "ab");
     }
 
     #[test]

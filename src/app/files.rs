@@ -526,7 +526,16 @@ impl App {
     }
 
     /// Une mesure de vitesse ne redessine que la partie en cours : la liste des fichiers finis interroge le disque.
-    fn patch_downloads(&self, everything: bool) {
+    fn patch_downloads(&mut self, everything: bool) {
+        self.live.downloads = self
+            .downloads
+            .iter()
+            .filter(|(d, _)| d.active() && !d.private)
+            .map(|(d, _)| (d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), d.percent()))
+            .collect();
+        if self.store.config.widgets.iter().any(|w| w.kind == "fichiers" && !w.off) {
+            self.render_pages("newtab");
+        }
         if everything {
             return self.render_pages("downloads");
         }
