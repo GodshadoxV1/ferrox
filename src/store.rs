@@ -194,6 +194,15 @@ pub struct Config {
     pub wall_every: String,
     /// Fonds concernés : « tous », « favoris » ou une collection.
     pub wall_from: String,
+    /// Défiler au hasard, sans revoir les derniers fonds.
+    pub wall_random: bool,
+    /// Collections du matin, de l'après-midi, du soir et de la nuit, si `wall_every` vaut « moments ».
+    pub wall_moments: [String; 4],
+    /// Fonds affichés avant celui-ci, du plus ancien au plus récent.
+    pub wall_past: Vec<String>,
+    /// Ramener les images géantes à la 4K à l'import.
+    pub wall_shrink: bool,
+    pub wall_color: u32,
     pub wall_motion: bool,
     pub wallpaper_dim: u32,
     pub wall_blur: u32,
@@ -321,6 +330,11 @@ impl Default for Config {
             wall: String::new(),
             wall_every: "non".into(),
             wall_from: "tous".into(),
+            wall_random: false,
+            wall_moments: Default::default(),
+            wall_past: Vec::new(),
+            wall_shrink: true,
+            wall_color: 100,
             wall_motion: true,
             wallpaper_dim: 35,
             wall_blur: 0,
@@ -453,6 +467,9 @@ impl Config {
                     wallpaper: new.wallpaper,
                     wall_every: new.wall_every,
                     wall_from: new.wall_from,
+                    wall_random: new.wall_random,
+                    wall_moments: new.wall_moments,
+                    wall_color: new.wall_color,
                     wall_motion: new.wall_motion,
                     wallpaper_dim: new.wallpaper_dim,
                     wall_blur: new.wall_blur,
@@ -495,18 +512,64 @@ impl Config {
         self.walls.iter().find(|w| w.id == self.wall).filter(|_| self.wallpaper)
     }
 
+    /// Change de fond et retient l'ancien.
+    pub fn put_wall(&mut self, id: &str) {
+        let old = std::mem::replace(&mut self.wall, id.into());
+        if old != id && !old.is_empty() {
+            self.wall_past.retain(|w| *w != old);
+            self.wall_past.push(old);
+            let extra = self.wall_past.len().saturating_sub(30);
+            self.wall_past.drain(..extra);
+        }
+    }
+
+    /// Fond affiché avant celui-ci, s'il existe encore.
+    pub fn last_wall(&mut self) -> Option<String> {
+        while let Some(id) = self.wall_past.pop() {
+            if id != self.wall && self.walls.iter().any(|w| w.id == id) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
     /// Fond suivant dans la sélection choisie ; rien s'il n'y a pas de quoi changer.
     pub fn next_wall(&self) -> Option<String> {
-        let pool: Vec<&str> = self
+        self.wall_among(&self.wall_from)
+    }
+
+    /// Fond de la collection prévue à cette heure, sauf si celui affiché en fait déjà partie.
+    pub fn moment_wall(&self, hour: u32) -> Option<String> {
+        let moment = match hour {
+            6..12 => 0,
+            12..18 => 1,
+            18..22 => 2,
+            _ => 3,
+        };
+        let album = &self.wall_moments[moment];
+        let there = self.current_wall().is_some_and(|w| w.album == *album || album == "favoris" && w.favorite);
+        if album.is_empty() || there { None } else { self.wall_among(album) }
+    }
+
+    fn wall_among(&self, from: &str) -> Option<String> {
+        let mut pool: Vec<&str> = self
             .walls
             .iter()
-            .filter(|w| match self.wall_from.as_str() {
+            .filter(|w| match from {
                 "tous" => true,
                 "favoris" => w.favorite,
                 album => w.album == album,
             })
             .map(|w| w.id.as_str())
             .collect();
+        if self.wall_random && pool.len() > 1 {
+            pool.retain(|id| *id != self.wall);
+            // La moitié la moins récemment vue : le hasard seul montrerait souvent deux fois le même.
+            pool.sort_by_key(|id| self.wall_past.iter().rposition(|p| p == id).map_or(0, |n| n + 1));
+            pool.truncate(pool.len().div_ceil(2));
+            let luck = getrandom::u32().unwrap_or(0) as usize;
+            return Some(pool[luck % pool.len()].to_owned());
+        }
         let at = pool.iter().position(|id| *id == self.wall).map_or(0, |i| i + 1);
         pool.get(at % pool.len().max(1)).filter(|id| **id != self.wall).map(ToString::to_string)
     }
@@ -930,6 +993,23 @@ mod tests {
         assert_eq!(config.next_wall().as_deref(), Some("1"));
         config.wall_from = "inconnue".into();
         assert_eq!(config.next_wall(), None);
+
+        // Au hasard : jamais celui affiché, ni le dernier vu quand il y a le choix.
+        (config.wall_from, config.wall_random, config.wallpaper) = ("tous".into(), true, true);
+        for _ in 0..20 {
+            let (now, before) = (config.wall.clone(), config.wall_past.last().cloned());
+            let next = config.next_wall().unwrap();
+            assert!(next != now && Some(&next) != before.as_ref());
+            config.put_wall(&next);
+        }
+        config.put_wall("1");
+        config.put_wall("2");
+        assert_eq!(config.last_wall().as_deref(), Some("1"));
+
+        config.wall_moments[3] = "mer".into();
+        assert_eq!((config.moment_wall(8), config.moment_wall(23)), (None, None)); // le 2 est déjà dans « mer »
+        config.wall = "1".into();
+        assert!(config.moment_wall(3).is_some_and(|w| w != "1"));
     }
 
     #[test]

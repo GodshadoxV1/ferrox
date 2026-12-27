@@ -155,8 +155,20 @@
     } else {
       el = Object.assign(document.createElement("img"), { alt: "", src: `/fond?${id}`, draggable: false });
     }
-    box.replaceChildren(el);
+    // Fondu : l'ancien fond reste dessous jusqu'à ce que le nouveau soit prêt.
+    const old = [...box.children];
+    if (!old.length || calm.matches || root.classList.contains("calme")) return box.replaceChildren(el);
+    el.classList.add("arrive");
+    box.append(el);
+    const ready = el.tagName === "VIDEO" ? new Promise((done) => { el.onloadeddata = el.onerror = done; }) : el.decode?.().catch(() => {});
+    await ready;
+    el.classList.remove("arrive");
+    setTimeout(() => { for (const gone of old) gone.remove(); }, 700);
   };
+  // Onglet caché : la vidéo s'arrête vraiment, décodage compris.
+  document.addEventListener("visibilitychange", () => {
+    for (const video of $("film").querySelectorAll("video[autoplay]")) if (document.hidden) video.pause(); else video.play().catch(() => {});
+  });
   calm.addEventListener("change", film);
   film();
   const css = F.css;

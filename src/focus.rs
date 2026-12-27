@@ -58,6 +58,8 @@ pub struct Task {
     pub text: String,
     /// Date de réalisation, 0 si elle reste à faire.
     pub done: u64,
+    /// Minutes de travail passées dessus.
+    pub minutes: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -65,6 +67,9 @@ pub struct Task {
 pub struct Entry {
     pub end: u64,
     pub minutes: u32,
+    /// Tâche choisie pour la séance, en toutes lettres : elle peut être supprimée ensuite.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub task: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -72,6 +77,8 @@ pub struct Entry {
 pub struct Focus {
     pub timers: Vec<Timer>,
     pub tasks: Vec<Task>,
+    /// Tâche sur laquelle portent les séances, 0 pour aucune.
+    pub task: u32,
     pub notes: String,
     /// Séances de travail terminées.
     pub log: Vec<Entry>,
@@ -130,7 +137,12 @@ impl Focus {
             .map(|t| {
                 let next = match t.phase {
                     Phase::Travail => {
-                        self.log.push(Entry { end: t.end, minutes: (t.total / 60) as u32 });
+                        let minutes = (t.total / 60) as u32;
+                        let task = self.tasks.iter_mut().find(|task| task.id == self.task).map(|task| {
+                            task.minutes += minutes;
+                            task.text.clone()
+                        });
+                        self.log.push(Entry { end: t.end, minutes, task: task.unwrap_or_default() });
                         if self.log.len() > MAX_LOG {
                             self.log.remove(0);
                         }
@@ -154,11 +166,31 @@ impl Focus {
         let text: String = text.trim().chars().take(300).collect();
         if !text.is_empty() && self.tasks.len() < 500 {
             let id = self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-            self.tasks.push(Task { id, text, done: 0 });
+            self.tasks.push(Task { id, text, ..Task::default() });
         }
     }
 
+    pub fn current_task(&self) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.id == self.task && t.done == 0)
+    }
+
+    /// Temps par tâche depuis `since`, la plus travaillée d'abord.
+    pub fn by_task(&self, since: u64) -> Vec<(&str, u32)> {
+        let mut out: Vec<(&str, u32)> = Vec::new();
+        for entry in self.log.iter().filter(|e| e.end > since && !e.task.is_empty()) {
+            match out.iter_mut().find(|(task, _)| *task == entry.task) {
+                Some((_, minutes)) => *minutes += entry.minutes,
+                None => out.push((&entry.task, entry.minutes)),
+            }
+        }
+        out.sort_by_key(|(_, minutes)| std::cmp::Reverse(*minutes));
+        out
+    }
+
     pub fn check_task(&mut self, id: u32) {
+        if self.task == id {
+            self.task = 0;
+        }
         if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) {
             task.done = if task.done == 0 { now() } else { 0 };
         }
@@ -166,6 +198,11 @@ impl Focus {
 }
 
 // ---------------------------------------------------------------- rendu
+
+/// « 45 min », « 1 h 05 ».
+pub fn length(minutes: u32) -> String {
+    if minutes < 60 { format!("{minutes} min") } else { format!("{} h {:02}", minutes / 60, minutes % 60) }
+}
 
 pub fn timer(widget: &Widget, focus: &Focus) -> String {
     let pomodoro = widget.kind == "pomodoro";
@@ -204,8 +241,10 @@ pub fn timer(widget: &Widget, focus: &Focus) -> String {
     } else {
         String::new()
     };
+    let task = focus.current_task().filter(|_| pomodoro);
+    let task = task.map(|t| format!(r#"<p class="en-cours" title="{0}">{0}</p>"#, esc(&t.text))).unwrap_or_default();
     format!(
-        r#"<h3>{}</h3><div class="compte" data-fin="{end}" data-reste="{left}" data-total="{total}"><span role="timer"></span><progress max="{total}" value="{}"></progress></div>{dots}<div class="commandes">{buttons}</div>"#,
+        r#"<h3>{}</h3>{task}<div class="compte" data-fin="{end}" data-reste="{left}" data-total="{total}"><span role="timer"></span><progress max="{total}" value="{}"></progress></div>{dots}<div class="commandes">{buttons}</div>"#,
         phase.name(),
         total.saturating_sub(left),
     )
@@ -219,9 +258,23 @@ pub fn tasks(focus: &Focus) -> String {
     let mut list: Vec<&Task> = focus.tasks.iter().collect();
     list.sort_by_key(|t| (t.done != 0, std::cmp::Reverse(t.done)));
     for task in list {
+        let mut more = String::new();
+        if task.minutes > 0 {
+            more = format!("<small>{}</small>", length(task.minutes));
+        }
+        if task.done == 0 {
+            let on = focus.task == task.id;
+            _ = write!(
+                more,
+                r#"<button class="x viser" data-a="tache-choix" data-id="{}" aria-pressed="{on}" title="{label}" aria-label="{label}">{}</button>"#,
+                task.id,
+                icon("cible"),
+                label = if on { "Tâche des séances en cours" } else { "Travailler sur cette tâche" },
+            );
+        }
         _ = write!(
             out,
-            r#"<div class="tache{}"><button role="checkbox" aria-checked="{}" data-a="tache-faite" data-id="{id}">{}<span>{}</span></button><button class="x" data-a="tache-moins" data-id="{id}" aria-label="Supprimer la tâche">{}</button></div>"#,
+            r#"<div class="tache{}"><button role="checkbox" aria-checked="{}" data-a="tache-faite" data-id="{id}">{}<span>{}</span></button>{more}<button class="x" data-a="tache-moins" data-id="{id}" aria-label="Supprimer la tâche">{}</button></div>"#,
             if task.done == 0 { "" } else { " faite" },
             task.done != 0,
             icon("coche"),
@@ -241,8 +294,15 @@ pub fn stats(widget: &Widget, focus: &Focus) -> String {
     let since = now().saturating_sub(400 * 86_400);
     let log: Vec<String> =
         focus.log.iter().filter(|e| e.end > since).map(|e| format!("{}:{}", e.end, e.minutes)).collect();
+    let mut tasks = String::new();
+    for (task, minutes) in focus.by_task(now().saturating_sub(7 * 86_400)).into_iter().take(5) {
+        _ = write!(tasks, "<li><span>{}</span>{}</li>", esc(task), length(minutes));
+    }
+    if !tasks.is_empty() {
+        tasks = format!(r#"<ul class="par-tache" aria-label="Temps par tâche, 7 jours">{tasks}</ul>"#);
+    }
     format!(
-        r#"<h3>Suivi</h3><div class="suivi" data-suivi="{}" data-objectif="{}"></div>"#,
+        r#"<h3>Suivi</h3><div class="suivi" data-suivi="{}" data-objectif="{}"></div>{tasks}"#,
         log.join(" "),
         widget.number("objectif"),
     )
@@ -270,6 +330,30 @@ mod tests {
         }
         assert_eq!((focus.log.len(), focus.log[0].minutes, focus.cycle), (2, 25, 0));
         assert!(focus.finish(|_| 2).is_empty());
+    }
+
+    #[test]
+    fn sessions_count_for_the_chosen_task() {
+        let widget = preset("travail").into_iter().find(|w| w.kind == "pomodoro").unwrap();
+        let mut focus = Focus::default();
+        focus.add_task("Écrire <le> rapport");
+        focus.add_task("Lire");
+        for task in [1, 1, 2, 0] {
+            focus.task = task;
+            focus.start(&widget, Phase::Travail);
+            focus.timers[0].end = now() - 1;
+            focus.finish(|_| 4);
+        }
+        assert_eq!(focus.by_task(0), [("Écrire <le> rapport", 50), ("Lire", 25)]);
+        assert_eq!((focus.tasks[0].minutes, focus.log.len()), (50, 4));
+        assert!(stats(&widget, &focus).contains("Écrire &lt;le&gt; rapport</span>50 min"));
+        focus.task = 1;
+        assert!(timer(&widget, &focus).contains("&lt;le&gt;"));
+        focus.check_task(1);
+        assert_eq!((focus.task, length(65).as_str()), (0, "1 h 05"));
+        // La tâche supprimée garde son temps dans le suivi.
+        focus.tasks.clear();
+        assert_eq!(focus.by_task(0).len(), 2);
     }
 
     #[test]

@@ -322,6 +322,7 @@ input[type=checkbox]:checked::after { translate: 17px; }
 .vignette .puce { position: absolute; left: 7px; bottom: 7px; background: rgb(0 0 0 / .6); color: #fff; border: 0; }
 .vignette .ico { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; background: rgb(0 0 0 / .55); color: #fff; border-radius: 50%; opacity: 0; }
 .vignette .coeur { right: 40px; }
+.vignette .oeil { right: auto; left: 6px; }
 .vignette .ico svg { width: 13px; height: 13px; }
 .vignette:hover .ico, .vignette .ico:focus-visible, .coeur[aria-pressed=true] { opacity: 1; }
 .coeur[aria-pressed=true] svg { fill: currentColor; }
@@ -389,3 +390,9 @@ option { background: var(--barre); color: var(--texte); }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 p.alerte { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--champ); border-radius: var(--rayon); }
 .onglet.bref .titre { font-style: italic; opacity: .8; }
+
+/* Aperçu d'un fond d'écran, et dépôt de fichiers -------------------------- */
+#apercu { width: 100vw; height: 100vh; max-width: none; max-height: none; padding: 0; border: 0; background: #000; }
+#apercu > :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
+#apercu > div { position: absolute; left: 50%; bottom: 28px; translate: -50% 0; display: flex; gap: 8px; padding: 8px; border-radius: 99px; background: var(--barre); }
+.depot::after { content: "Déposez vos fonds d’écran"; position: fixed; inset: 12px; z-index: 9; display: grid; place-items: center; font-size: 20px; font-weight: 600; color: var(--texte); background: color-mix(in srgb, var(--barre) 88%, transparent); border: 2px dashed var(--accent); border-radius: calc(var(--rayon) * 2); pointer-events: none; }

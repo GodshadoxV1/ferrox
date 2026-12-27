@@ -120,6 +120,11 @@ impl App {
                 self.store.focus.tasks.retain(|t| t.id != msg.id);
                 self.home_changed(false);
             }
+            "tache-choix" => {
+                let focus = &mut self.store.focus;
+                focus.task = if focus.task == msg.id { 0 } else { msg.id };
+                self.home_changed(false);
+            }
             "taches-menage" => {
                 self.store.focus.tasks.retain(|t| t.done == 0);
                 self.home_changed(false);
@@ -223,7 +228,7 @@ impl App {
                 match scheme::adopt_wallpaper(&id, v == "film") {
                     Ok(video) => {
                         config.wallpaper = true;
-                        config.wall.clone_from(&id);
+                        config.put_wall(&id);
                         config.walls.push(Wall { id, name: title(&msg.k, "Mon fond"), video, ..Wall::default() });
                         self.home_changed(true);
                     }
@@ -232,7 +237,7 @@ impl App {
             }
             "fond-choix" => {
                 self.store.config.wallpaper = true;
-                self.store.config.wall = v.into();
+                self.store.config.put_wall(v);
                 self.home_changed(true);
             }
             "fond-coeur" | "fond-album" => {
@@ -325,10 +330,14 @@ impl App {
         }
     }
 
+    /// Heure locale, donnée par l'interface ; rien tant qu'elle n'a pas parlé.
+    fn hour(&self) -> Option<u32> {
+        self.clock.0.map(|shift| (now() as i64 + shift * 60).div_euclid(3600).rem_euclid(24) as u32)
+    }
+
     /// Pages à heure fixe. Agit au changement d'heure seulement : un choix fait à la main tient jusque-là.
     pub(super) fn turn_home(&mut self) {
-        let Some(shift) = self.clock.0 else { return };
-        let hour = (now() as i64 + shift * 60).div_euclid(3600).rem_euclid(24) as u32;
+        let Some(hour) = self.hour() else { return };
         let before = self.clock.1.replace(hour);
         if before == Some(hour) {
             return;
@@ -349,7 +358,7 @@ impl App {
 
     pub(super) fn next_wall(&mut self) {
         if let Some(id) = self.store.config.next_wall() {
-            self.store.config.wall = id;
+            self.store.config.put_wall(&id);
             self.wall_turned = now();
             self.home_changed(true);
         }
@@ -357,6 +366,13 @@ impl App {
 
     /// Appelé chaque minute.
     pub(super) fn turn_wall(&mut self) {
+        if self.store.config.wall_every == "moments" && self.store.config.wallpaper {
+            if let Some(id) = self.hour().and_then(|hour| self.store.config.moment_wall(hour)) {
+                self.store.config.put_wall(&id);
+                self.home_changed(true);
+            }
+            return;
+        }
         let every = self.store.config.wall_every.parse::<u64>().unwrap_or(0) * 60;
         if every > 0 && self.store.config.wallpaper && now() >= self.wall_turned + every {
             self.next_wall();

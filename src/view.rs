@@ -88,6 +88,7 @@ pub fn icon(name: &str) -> String {
         "clavier" => "M2 4.500h12v7H2zM4.500 7v.1M7 7v.1M9.500 7v.1M12 7v.1M5 9.500h6",
         "archive" => "M2.500 3h11v3h-11zM3.500 6v7h9V6M6.500 8.500h3",
         "info" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 7.500v3.500M8 5v.1",
+        "oeil" => "M1.500 8s2.500-4.500 6.500-4.500S14.500 8 14.500 8s-2.500 4.500-6.500 4.500S1.500 8 1.500 8M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "cible" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
         "coeur" => {
             "M8 13.500C2 9.500 2 6.500 3.200 4.800 4.600 3 7 3.300 8 5.300c1-2 3.400-2.300 4.800-.5C14 6.500 14 9.500 8 13.500"
@@ -155,7 +156,7 @@ pub fn css(config: &Config, custom: bool) -> String {
     format!(
         ":root{{--cadre:{};--barre:{};--champ:{};--texte:{};--accent:{};--sur-accent:{on_accent};\
          --police:{font}system-ui,'Segoe UI',sans-serif;--taille:{}px;--rayon:{}px;--h-onglets:{}px;--h-barre:{}px;\
-         --voile:{}%;--flou-fond:{}px;--clarte:{}%;--fond:{};--bord:{}px;--verre-flou:{}px;--verre-part:{}%;color-scheme:{}}}\n{}",
+         --voile:{}%;--flou-fond:{}px;--clarte:{}%;--couleurs:{}%;--fond:{};--bord:{}px;--verre-flou:{}px;--verre-part:{}%;color-scheme:{}}}\n{}",
         t.frame,
         t.bar,
         t.field,
@@ -168,6 +169,7 @@ pub fn css(config: &Config, custom: bool) -> String {
         config.wallpaper_dim.min(90),
         config.wall_blur.min(60),
         config.wall_light.clamp(30, 170),
+        config.wall_color.min(200),
         match config.current_wall() {
             Some(wall) => format!(
                 "'{}{} {}'",

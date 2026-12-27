@@ -1704,6 +1704,13 @@ impl App {
                 }
             }
             "fond-suivant" => self.next_wall(),
+            "fond-precedent" => {
+                if let Some(id) = self.store.config.last_wall() {
+                    self.store.config.wall = id;
+                    self.wall_turned = now();
+                    self.home_changed(true);
+                }
+            }
             "ambiance" => self.toggle_sound(),
             "travail" => self.toggle_work(),
             "relancer" => self.relaunch(),
@@ -1974,6 +1981,7 @@ impl App {
             "fuseau" => {
                 self.clock.0 = msg.v.parse().ok();
                 self.turn_home();
+                self.turn_wall();
             }
             "rouvrir-lot" => {
                 self.close_popup();
@@ -2308,6 +2316,11 @@ impl App {
             "focus_sites" => config.focus_sites = value.chars().take(10_000).collect(),
             "wall_every" => config.wall_every = value.into(),
             "wall_from" => config.wall_from = value.into(),
+            "wall_random" => config.wall_random = on,
+            "wall_shrink" => config.wall_shrink = on,
+            "wall_moment0" | "wall_moment1" | "wall_moment2" | "wall_moment3" => {
+                config.wall_moments[usize::from(key.as_bytes()[11] - b'0')] = value.into();
+            }
             "density" => config.density = number(2),
             "radius" => config.radius = number(20),
             "border" => config.border = number(4),
@@ -2316,6 +2329,7 @@ impl App {
             "font_size" => config.font_size = number(18).max(11),
             "wallpaper_dim" => config.wallpaper_dim = number(90),
             "wall_blur" => config.wall_blur = number(60),
+            "wall_color" => config.wall_color = number(200),
             "wall_light" => config.wall_light = number(170).max(30),
             "sleep_minutes" => config.sleep_minutes = number(1440),
             "theme_light" | "theme_dark" => {

@@ -3,7 +3,8 @@
 #film { display: none; }
 .fond #film { display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; background: #000; }
 /* Un peu plus grand que la page : le flou, sinon, laisse un liseré sombre. */
-#film > * { position: absolute; inset: calc(var(--flou-fond) * -2); width: calc(100% + var(--flou-fond) * 4); height: calc(100% + var(--flou-fond) * 4); object-fit: cover; filter: blur(var(--flou-fond)) brightness(var(--clarte)); }
+#film > * { position: absolute; inset: calc(var(--flou-fond) * -2); width: calc(100% + var(--flou-fond) * 4); height: calc(100% + var(--flou-fond) * 4); object-fit: cover; filter: blur(var(--flou-fond)) brightness(var(--clarte)) saturate(var(--couleurs)); transition: opacity .6s; }
+#film > .arrive { opacity: 0; }
 #film::after { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / var(--voile)); }
 [data-vue=newtab].fond body { background: none; color: #fff; }
 
@@ -127,3 +128,12 @@
 .pages button:not([aria-current]) span { display: none; }
 .pages:is(:hover, :focus-within) button span { display: inline; }
 [data-edition] .pages { display: none; }
+
+/* Tâche des séances ------------------------------------------------------ */
+.tache small { opacity: .7; white-space: nowrap; }
+.tache .viser svg { width: 14px; height: 14px; }
+.tache .viser[aria-pressed=true] { opacity: 1; color: var(--accent); }
+.en-cours { width: 100%; font-size: .93em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.par-tache { width: 100%; margin: 8px 0 0; padding: 0; list-style: none; font-size: .86em; overflow-y: auto; }
+.par-tache li { display: flex; gap: 8px; padding: 2px 0; }
+.par-tache span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

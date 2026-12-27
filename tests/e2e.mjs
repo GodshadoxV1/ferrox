@@ -333,6 +333,27 @@ await check("pages d’accueil : créée d’un modèle, réglée, puis retour",
   await until("première page", async () => (await kinds()) === before);
   await act("fermer-actif");
 });
+await check("fonds d’écran : dépôt d’un fichier, 4K au plus, aperçu, retour au précédent", async () => {
+  await act("page:settings");
+  const drop = (color) => js(SET, `(async () => {
+    const c = new OffscreenCanvas(5000, 3000), g = c.getContext("2d"); g.fillStyle = "${color}"; g.fillRect(0, 0, 5000, 3000);
+    const dt = new DataTransfer(); dt.items.add(new File([await c.convertToBlob({ type: "image/png" })], "${color}.png", { type: "image/png" }));
+    document.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  })()`);
+  const wall = () => js(SET, `document.querySelector('[data-a="fond-choix"][aria-pressed=true]')?.title ?? ""`);
+  await drop("red");
+  await until("rouge", async () => (await wall()) === "red");
+  await drop("blue");
+  await until("bleu", async () => (await wall()) === "blue");
+  await click(SET, '[data-apercu][data-film=false]');
+  const size = await until("aperçu", () => js(SET, `document.querySelector("#apercu img")?.naturalWidth`));
+  assert.equal(size, 3840);
+  assert.equal(await wall(), "blue", "l'aperçu ne change rien");
+  await js(SET, `[...document.querySelectorAll("#apercu button")].at(-1).click()`);
+  await click(SET, '[data-a="fond-precedent"]');
+  await until("précédent", async () => (await wall()) === "red");
+  await click(SET, '[data-i="regler:wallpaper"]');
+});
 await check("tâches et minuteur, gardés d’un onglet à l’autre", async () => {
   await act("nouveau");
   await until("panneau", () => js(NEW, `!!document.querySelector("#panneau .carte")`));
@@ -341,6 +362,8 @@ await check("tâches et minuteur, gardés d’un onglet à l’autre", async () 
   await type(NEW, "#tache", "Essayer Ferrox");
   await press(NEW, "#tache", "Enter");
   await until("tâche", () => js(NEW, `/Essayer Ferrox/.test(document.querySelector(".w-taches").textContent) && document.querySelector("#tache").value === ""`));
+  await click(NEW, '[data-a="tache-choix"]');
+  await until("tâche de la séance", () => js(NEW, `document.querySelector(".w-pomodoro .en-cours")?.textContent === "Essayer Ferrox"`));
   await click(NEW, '.w-pomodoro [data-a="minuteur-go"]');
   await until("compte à rebours", () => js(NEW, `/^24:5/.test(document.querySelector(".w-pomodoro [data-fin]").textContent)`));
   await click(NEW, '.w-pomodoro [data-a="minuteur-stop"]');

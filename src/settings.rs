@@ -347,10 +347,11 @@ fn wall_grid(config: &Config) -> String {
         let (id, name) = (esc(id), esc(name));
         _ = write!(
             out,
-            r#"<div class="vignette"><button id="fond-{id}" data-a="fond-choix" data-v="{id}" aria-pressed="{}" title="{name}" aria-label="{name}">{}<img src="/mini?{id}" alt="" loading="lazy" draggable="false">{}</button><button class="ico coeur" data-a="fond-coeur" data-v="{id}" aria-pressed="{favorite}" title="Favori" aria-label="Favori : {name}">{}</button><button class="ico" data-a="fond-moins" data-v="{id}" title="Supprimer" aria-label="Supprimer {name}">{}</button></div>"#,
+            r#"<div class="vignette"><button id="fond-{id}" data-a="fond-choix" data-v="{id}" aria-pressed="{}" title="{name}" aria-label="{name}">{}<img src="/mini?{id}" alt="" loading="lazy" draggable="false">{}</button><button class="ico oeil" data-apercu="{id}" data-film="{video}" title="Aperçu" aria-label="Aperçu de {name}">{}</button><button class="ico coeur" data-a="fond-coeur" data-v="{id}" aria-pressed="{favorite}" title="Favori" aria-label="Favori : {name}">{}</button><button class="ico" data-a="fond-moins" data-v="{id}" title="Supprimer" aria-label="Supprimer {name}">{}</button></div>"#,
             current == Some(wall.id.as_str()),
             icon("image"),
             if *video { r#"<span class="puce">Vidéo</span>"# } else { "" },
+            icon("oeil"),
             icon("coeur"),
             icon("x"),
         );
@@ -382,6 +383,7 @@ fn wallpaper_section(config: &Config) -> String {
         ),
         setting("Flou", "", &range("wall_blur", config.wall_blur, 0, 60, " px")),
         setting("Luminosité", "", &range("wall_light", config.wall_light, 30, 170, " %")),
+        setting("Couleurs", "0 % : noir et blanc.", &range("wall_color", config.wall_color, 0, 200, " %")),
         setting(
             "Animer les vidéos et les GIF",
             "Coupé : l’image reste fixe, et le processeur se repose.",
@@ -398,7 +400,7 @@ fn wallpaper_section(config: &Config) -> String {
             ),
         ));
     }
-    let turn = [
+    let mut turn = vec![
         setting(
             "Changer de fond",
             "",
@@ -411,16 +413,36 @@ fn wallpaper_section(config: &Config) -> String {
                     ("15", "Toutes les 15 min"),
                     ("60", "Toutes les heures"),
                     ("1440", "Chaque jour"),
+                    ("moments", "Selon le moment de la journée"),
                 ],
             ),
         ),
-        setting("Parmi", "", &select("regler:wall_from", &config.wall_from, &from)),
-        action("Fond suivant", "", "Changer maintenant", "fond-suivant"),
     ];
+    if config.wall_every == "moments" {
+        let mut from = vec![("", "Ne rien changer")];
+        from.extend(albums(config).into_iter().map(|a| (a, a)));
+        from.push(("favoris", "Favoris"));
+        for (n, name) in ["Matin, de 6 h à 12 h", "Après-midi, de 12 h à 18 h", "Soir, de 18 h à 22 h", "Nuit, de 22 h à 6 h"]
+            .into_iter()
+            .enumerate()
+        {
+            turn.push(setting(name, "", &select(&format!("regler:wall_moment{n}"), &config.wall_moments[n], &from)));
+        }
+    } else {
+        turn.push(setting("Parmi", "", &select("regler:wall_from", &config.wall_from, &from)));
+    }
+    turn.push(setting("Au hasard", "Évite les fonds vus récemment.", &check("wall_random", config.wall_random)));
+    turn.push(action("Fond suivant", "", "Changer maintenant", "fond-suivant"));
+    if !config.wall_past.is_empty() {
+        turn.push(action("Fond précédent", "Les 30 derniers sont retenus.", "Revenir", "fond-precedent"));
+    }
+    if config.walls.iter().all(|w| w.album.is_empty()) && config.wall_every == "moments" {
+        turn.push(r#"<p class="alerte">Rangez d’abord vos fonds dans des collections : « Son affichage », puis « Collection de ce fond ».</p>"#.into());
+    }
     card(
         "Bibliothèque",
         "Image, GIF ou WebP animé, vidéo WebM, MP4 ou MOV, jusqu’à 1 Go. Les vidéos H.264 sont converties une fois pour toutes : gardez cette page ouverte pendant ce temps.",
-        &import,
+        &(import + &setting("Ramener les images géantes à la 4K", "Une photo de 50 mégapixels occupe 200 Mo de mémoire, pour le même résultat à l’écran.", &check("wall_shrink", config.wall_shrink))),
     ) + &card("Son affichage", "Sur la page Nouvel onglet", &rows.concat())
         + &card("Défilement", "", &turn.concat())
 }

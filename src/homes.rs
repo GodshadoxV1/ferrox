@@ -30,6 +30,7 @@ pub struct Home {
     wall: String,
     wall_every: String,
     wall_from: String,
+    wall_color: u32,
     wallpaper_dim: u32,
     wall_blur: u32,
     wall_light: u32,
@@ -50,6 +51,7 @@ impl Default for Home {
             wall: String::new(),
             wall_every: "non".into(),
             wall_from: "tous".into(),
+            wall_color: 100,
             wallpaper_dim: 35,
             wall_blur: 0,
             wall_light: 100,
@@ -77,6 +79,7 @@ impl Home {
         swap(&mut self.wall_every, &mut c.wall_every);
         swap(&mut self.wall_from, &mut c.wall_from);
         swap(&mut self.wallpaper_dim, &mut c.wallpaper_dim);
+        swap(&mut self.wall_color, &mut c.wall_color);
         swap(&mut self.wall_blur, &mut c.wall_blur);
         swap(&mut self.wall_light, &mut c.wall_light);
     }

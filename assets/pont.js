@@ -133,6 +133,18 @@
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
     await post("/fond-mini", await canvas.convertToBlob({ type: "image/jpeg", quality: .8 }).then((blob) => blob.arrayBuffer()));
   };
+  // Une image plus grande que la 4K ne se voit pas mieux, mais occupe largeur × hauteur × 4 octets en mémoire.
+  const shrink = async (file) => {
+    if (!/^image\/(jpeg|png)$/.test(file.type) || document.querySelector('[data-i="regler:wall_shrink"]')?.checked === false) return file;
+    const image = await createImageBitmap(file).catch(() => null);
+    if (!image) return file;
+    const scale = Math.max(3840 / image.width, 2160 / image.height);
+    if (scale >= 1) { image.close(); return file; }
+    const canvas = new OffscreenCanvas(Math.round(image.width * scale), Math.round(image.height * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close();
+    return new File([await canvas.convertToBlob({ type: "image/webp", quality: .92 })], file.name, { type: "image/webp" });
+  };
   const readable = async (file) => {
     const image = await createImageBitmap(file).catch(() => null);
     if (image) {
@@ -202,7 +214,8 @@
     if (importing) return say("Un import est déjà en cours.");
     importing = true;
     const failed = [];
-    for (const file of files) {
+    for (const original of files) {
+      const file = sound ? original : await shrink(original);
       try {
         await upload(file, sound ? "/son-debut" : "/fond-debut", say);
         const ok = sound || await readable(file);
@@ -213,7 +226,25 @@
     }
     importing = false;
     // Après la mise à jour de la page, qui efface ce texte.
-    if (failed.length) setTimeout(() => (sound ? alert(failed.join("\n")) : say(failed.join(" · "))), 300);
+    if (failed.length) setTimeout(() => (sound || !$("retour-fond") ? alert(failed.join("\n")) : say(failed.join(" · "))), 300);
+  };
+
+  // Un fond en grand, sans l'adopter.
+  const preview = (id, film) => {
+    const box = Object.assign(document.createElement("dialog"), { id: "apercu" });
+    const view = film ? Object.assign(document.createElement("video"), { muted: true, loop: true, autoplay: true }) : Object.assign(document.createElement("img"), { alt: "" });
+    view.src = `/fond?${id}`;
+    const button = (text, act) => {
+      const el = Object.assign(document.createElement("button"), { className: "btn", textContent: text });
+      el.onclick = () => { act?.(); box.close(); };
+      return el;
+    };
+    const bar = document.createElement("div");
+    bar.append(button("Utiliser ce fond", () => send("fond-choix", { v: id })), button("Fermer"));
+    box.append(view, bar);
+    box.onclose = () => box.remove();
+    document.body.append(box);
+    box.showModal();
   };
 
   // Liste à réordonner : par glisser, ou avec les flèches.
@@ -244,6 +275,8 @@
       return scrollTo(0, 0);
     }
     if (e.target.closest("button[data-edition]")) return window.F.edition ? window.F.edition(true) : send("edition");
+    const look = e.target.closest("[data-apercu]");
+    if (look) return preview(look.dataset.apercu, look.dataset.film === "true");
     const help = e.target.closest(".aide");
     if (help) {
       e.preventDefault(); // dans un <label>, le clic changerait aussi le réglage
@@ -349,9 +382,15 @@
     dragged = e.target.closest?.("[data-glisse], [data-cle]");
     if (dragged) e.dataTransfer.effectAllowed = "move"; else e.preventDefault();
   });
-  document.addEventListener("dragover", (e) => { if (dragged) e.preventDefault(); });
+  // Fichiers venus du bureau : des fonds d'écran, sur Nouvel onglet et dans les réglages.
+  const files = (e) => (newtab || settings) && !dragged && e.dataTransfer.types.includes("Files");
+  const over = (on) => document.documentElement.classList.toggle("depot", on);
+  document.addEventListener("dragover", (e) => { if (dragged || files(e)) e.preventDefault(); if (files(e)) over(true); });
+  document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) over(false); });
   document.addEventListener("drop", (e) => {
     e.preventDefault();
+    over(false);
+    if (files(e)) return adopt([...e.dataTransfer.files]);
     const target = e.target.closest?.("[data-glisse], [data-cle]");
     if (dragged?.dataset.cle && target?.dataset.cle && target !== dragged) {
       const box = target.getBoundingClientRect();
