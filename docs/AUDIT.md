@@ -138,6 +138,6 @@ refuse ou ne répond pas.
 
 ## Tests
 
-66 tests unitaires et 45 contrôles de bout en bout, exécutés sous Linux avec Chromium 158 et un affichage virtuel.
+66 tests unitaires et 46 contrôles de bout en bout, exécutés sous Linux avec Chromium 158 et un affichage virtuel.
 **Windows et macOS n'ont pas été essayés** : seuls les paquets y sont construits. Aucun gain de performances n'est annoncé,
 faute de comparaison mesurée avec la 0.5.

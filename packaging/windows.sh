@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Construit, depuis Linux, dist/Ferrox-<version>-windows-x64.exe (installeur) et le .zip portable.
 # Outils : Rust + cible x86_64-pc-windows-msvc, cargo-xwin, clang-cl/lld-link >= 19, cmake, ninja, makensis.
+# Installer cargo-xwin par `cargo install cargo-xwin` : le binaire de PyPI (musl) met plus de vingt minutes à extraire le SDK.
 # cargo-xwin télécharge le SDK Windows de Microsoft : l'utiliser revient à accepter sa licence.
 set -euo pipefail
 cd "$(dirname "$0")/.."
