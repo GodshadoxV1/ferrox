@@ -1,28 +1,109 @@
 //! Barre d'adresse : distinguer adresse et recherche, proposer des suggestions.
 
-use crate::store::{Config, Store, now};
+use crate::store::{Config, Engine, Store, now};
 
-pub const ENGINES: [(&str, &str, &str); 7] = [
-    ("google", "Google", "https://www.google.com/search?q=%s"),
-    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
-    ("bing", "Bing", "https://www.bing.com/search?q=%s"),
-    ("brave", "Brave Search", "https://search.brave.com/search?q=%s"),
-    ("qwant", "Qwant", "https://www.qwant.com/?q=%s"),
-    ("ecosia", "Ecosia", "https://www.ecosia.org/search?q=%s"),
-    ("startpage", "Startpage", "https://www.startpage.com/sp/search?query=%s"),
+/// Moteurs fournis : identifiant, nom, mot-clé, adresse.
+const ENGINES: [(&str, &str, &str, &str); 9] = [
+    ("google", "Google", "g", "https://www.google.com/search?q=%s"),
+    ("brave", "Brave Search", "b", "https://search.brave.com/search?q=%s"),
+    ("duckduckgo", "DuckDuckGo", "d", "https://duckduckgo.com/?q=%s"),
+    ("bing", "Bing", "bi", "https://www.bing.com/search?q=%s"),
+    ("qwant", "Qwant", "q", "https://www.qwant.com/?q=%s"),
+    ("ecosia", "Ecosia", "e", "https://www.ecosia.org/search?q=%s"),
+    ("startpage", "Startpage", "s", "https://www.startpage.com/sp/search?query=%s"),
+    ("wikipedia", "Wikipédia", "w", "https://fr.wikipedia.org/w/index.php?search=%s"),
+    ("youtube", "YouTube", "yt", "https://www.youtube.com/results?search_query=%s"),
 ];
 
-pub fn engine(config: &Config) -> (&str, &str) {
-    let custom = &config.custom_engine;
-    if config.engine == "perso" && custom.starts_with("https://") && custom.contains("%s") {
-        return ("Moteur personnalisé", custom);
-    }
-    let (_, name, url) = ENGINES.iter().find(|e| e.0 == config.engine).unwrap_or(&ENGINES[0]);
-    (name, url)
+pub fn builtin_engines() -> Vec<Engine> {
+    ENGINES
+        .iter()
+        .map(|&(id, name, key, url)| Engine { id: id.into(), name: name.into(), key: key.into(), url: url.into() })
+        .collect()
+}
+
+/// Une adresse de recherche utilisable : web, avec l'emplacement de la recherche.
+pub fn valid_engine(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && url.contains("%s")
+        && !url.contains(char::is_whitespace)
+}
+
+/// Moteur par défaut. Celui choisi peut avoir disparu : le premier valable prend sa place, puis Google.
+pub fn engine(config: &Config) -> Engine {
+    let usable = |e: &&Engine| valid_engine(&e.url);
+    let chosen = config.engines.iter().filter(usable).find(|e| e.id == config.engine);
+    chosen.or_else(|| config.engines.iter().find(usable)).cloned().unwrap_or_else(|| builtin_engines().remove(0))
+}
+
+/// « g recette » : le moteur dont c'est le mot-clé, et le reste de la saisie.
+pub fn by_key<'a>(config: &'a Config, input: &'a str) -> Option<(&'a Engine, &'a str)> {
+    let (key, rest) = input.trim_start().split_once(char::is_whitespace)?;
+    let engine = config.engines.iter().find(|e| !e.key.is_empty() && e.key.eq_ignore_ascii_case(key))?;
+    (valid_engine(&engine.url) && !rest.trim().is_empty()).then(|| (engine, rest.trim()))
+}
+
+pub fn search_with(engine: &Engine, text: &str) -> String {
+    engine.url.replace("%s", &encode(text))
 }
 
 pub fn search(config: &Config, text: &str) -> String {
-    engine(config).1.replace("%s", &encode(text))
+    search_with(&engine(config), text)
+}
+
+/// Commandes de la barre d'adresse, tapées après « > ».
+pub const COMMANDS: [(&str, &str); 26] = [
+    ("nouveau", "Nouvel onglet"),
+    ("prive", "Nouvel onglet privé"),
+    ("rouvrir", "Rouvrir l’onglet fermé"),
+    ("dupliquer", "Dupliquer l’onglet"),
+    ("epingler", "Épingler ou détacher l’onglet"),
+    ("muet", "Couper ou rendre le son de l’onglet"),
+    ("fermer-autres", "Fermer les autres onglets"),
+    ("page:history", "Historique"),
+    ("page:bookmarks", "Favoris"),
+    ("page:downloads", "Téléchargements"),
+    ("page:passwords", "Mots de passe"),
+    ("page:settings", "Réglages"),
+    ("page:welcome", "Assistant de démarrage"),
+    ("favori", "Ajouter ou retirer des favoris"),
+    ("bande-trouver", "Rechercher dans la page"),
+    ("imprimer", "Imprimer"),
+    ("source", "Code source de la page"),
+    ("outils-dev", "Outils de développement"),
+    ("onglets-cote", "Onglets en haut ou sur le côté"),
+    ("clair-sombre", "Passer du clair au sombre"),
+    ("fond-suivant", "Fond d’écran suivant"),
+    ("ambiance", "Lire ou arrêter l’ambiance sonore"),
+    ("travail", "Commencer une séance de travail"),
+    ("plein-ecran", "Plein écran"),
+    ("relancer", "Redémarrer Ferrox"),
+    ("quitter", "Quitter Ferrox"),
+];
+
+/// Commandes dont le nom contient tous les mots tapés.
+fn commands(typed: &str) -> Vec<Suggestion> {
+    let words: Vec<String> = typed.split_whitespace().map(plain).collect();
+    COMMANDS
+        .iter()
+        .filter(|(id, name)| words.iter().all(|w| plain(name).contains(w) || id.contains(w.as_str())))
+        .take(ROWS)
+        .map(|(id, name)| Suggestion { kind: "commande", title: (*name).into(), url: (*id).into() })
+        .collect()
+}
+
+/// Minuscules sans accents, pour comparer.
+fn plain(text: &str) -> String {
+    let bare = |c: char| match c {
+        'à' | 'â' => 'a',
+        'é' | 'è' | 'ê' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' => 'o',
+        'ù' | 'û' => 'u',
+        'ç' => 'c',
+        _ => c,
+    };
+    text.to_lowercase().chars().map(bare).collect()
 }
 
 pub fn encode(text: &str) -> String {
@@ -70,6 +151,9 @@ pub fn as_url(input: &str) -> Option<String> {
 }
 
 pub fn resolve(config: &Config, input: &str) -> String {
+    if let Some((engine, text)) = by_key(config, input) {
+        return search_with(engine, text);
+    }
     as_url(input).unwrap_or_else(|| search(config, input.trim()))
 }
 
@@ -97,9 +181,16 @@ pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
     if typed.is_empty() {
         return Vec::new();
     }
+    if let Some(command) = typed.strip_prefix('>') {
+        return commands(command);
+    }
+    if let Some((engine, text)) = by_key(&store.config, typed) {
+        let title = format!("{text} — {}", engine.name);
+        return vec![Suggestion { kind: "search", title, url: search_with(engine, text) }];
+    }
     let search = Suggestion {
         kind: "search",
-        title: format!("{typed} — {}", engine(&store.config).0),
+        title: format!("{typed} — {}", engine(&store.config).name),
         url: search(&store.config, typed),
     };
     let first = match as_url(typed) {
@@ -151,7 +242,12 @@ pub fn suggest(store: &Store, input: &str) -> Vec<Suggestion> {
 /// Adresse des suggestions de Google, ou rien si la saisie ne doit pas quitter l'ordinateur.
 pub fn suggest_url(config: &Config, input: &str) -> Option<String> {
     let typed = input.trim();
-    let wanted = config.web_suggest && engine(config).0 == "Google";
+    let engine = engine(config);
+    let wanted = config.web_suggest
+        && engine.id == "google"
+        && host(&engine.url) == "google.com"
+        && !typed.starts_with('>')
+        && by_key(config, input).is_none();
     (wanted && !typed.is_empty() && typed.len() <= 200 && !typed.contains("://") && as_url(typed).is_none())
         .then(|| format!("https://www.google.com/complete/search?client=chrome&hl=fr&q={}", encode(typed)))
 }
@@ -205,11 +301,30 @@ mod tests {
     fn search_is_encoded() {
         let mut config = Config::default();
         assert_eq!(resolve(&config, "c++ & été"), "https://www.google.com/search?q=c%2B%2B%20%26%20%C3%A9t%C3%A9");
+        let perso = |url: &str| Engine { id: "perso".into(), key: "moi".into(), url: url.into(), ..Engine::default() };
         config.engine = "perso".into();
-        config.custom_engine = "javascript:%s".into();
+        config.engines.push(perso("javascript:%s"));
         assert!(resolve(&config, "x").starts_with("https://www.google.com/"));
-        config.custom_engine = "https://moi.fr/?s=%s".into();
+        *config.engines.last_mut().unwrap() = perso("https://moi.fr/?s=%s");
         assert_eq!(resolve(&config, "x"), "https://moi.fr/?s=x");
+        assert_eq!(resolve(&config, "G  c'est ça"), "https://www.google.com/search?q=c%27est%20%C3%A7a");
+        assert_eq!(resolve(&config, "b mot"), "https://search.brave.com/search?q=mot");
+        for plain in ["g", "g ", "zz mot"] {
+            assert!(resolve(&config, plain).starts_with("https://moi.fr/"), "{plain}");
+        }
+        config.engines.clear();
+        assert!(resolve(&config, "x").starts_with("https://www.google.com/"));
+    }
+
+    #[test]
+    fn commands_are_found_without_accents() {
+        let store = Store::load(Path::new("/inexistant"));
+        let list = suggest(&store, "> reglages");
+        assert_eq!((list.len(), list[0].kind, list[0].url.as_str()), (1, "commande", "page:settings"));
+        assert_eq!(suggest(&store, ">").len(), ROWS);
+        assert_eq!(suggest_url(&store.config, ">impr"), None);
+        assert_eq!(suggest_url(&store.config, "b secret"), None);
+        assert_eq!(suggest(&store, "w rust")[0].title, "rust — Wikipédia");
     }
 
     #[test]

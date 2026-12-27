@@ -2,14 +2,18 @@
 //! ([`Ev`]) que la boucle de `app` traite un par un, sans réentrance possible.
 
 use crate::{
-    app::{Ev, FIRST_TAB, SIDE, SIDE_W, TOP, TOP_H, emit, pump},
+    app::{Ev, FIRST_TAB, Offer, SIDE, SIDE_W, TOP, TOP_H, closed_now, emit, pump},
+    keys,
+    prism::Order,
     scheme::{CONFIG, text},
+    shield,
     store::{downloads_dir, unique_path},
     view::{DlState, Download, MAC, PAGES},
 };
 use cef::{rc::*, *};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{
         LazyLock, Mutex,
         atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
@@ -30,6 +34,13 @@ static POPUPS: LazyLock<Mutex<HashMap<u32, (u32, bool)>>> = LazyLock::new(Mutex:
 /// porté par le client ne suffit donc pas.
 static OWNERS: LazyLock<Mutex<HashMap<i32, u32>>> = LazyLock::new(Mutex::default);
 
+/// Les réglages attendent les touches d'un nouveau raccourci.
+pub static CAPTURE: Mutex<bool> = Mutex::new(false);
+/// Adresses à télécharger sans passer par Prism : obtenues par un formulaire, ou déjà refusées par lui.
+pub static DIRECT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+/// Dernière adresse passée en HTTPS, par onglet : un site qui renvoie en HTTP bouclerait sans fin.
+static RAISED: LazyLock<Mutex<HashMap<u32, String>>> = LazyLock::new(Mutex::default);
+
 fn owner(client: u32, browser: Option<&mut Browser>) -> u32 {
     let owners = OWNERS.lock().expect("navigateurs");
     browser.and_then(|b| owners.get(&b.identifier()).copied()).unwrap_or(client)
@@ -49,7 +60,7 @@ wrap_client! {
     impl Client {
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(Menus::new(self.id)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Displays::new(self.id)) }
-        fn download_handler(&self) -> Option<DownloadHandler> { Some(Downloads::new()) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(Downloads::new(self.id)) }
         fn drag_handler(&self) -> Option<DragHandler> { Some(Drags::new(self.id)) }
         fn find_handler(&self) -> Option<FindHandler> { Some(Finds::new()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(Focuses::new(self.id)) }
@@ -177,15 +188,38 @@ wrap_request_handler! {
     impl RequestHandler {
         fn on_before_browse(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _user_gesture: i32,
-            _is_redirect: i32,
+            is_redirect: i32,
         ) -> i32 {
-            // Déposer un lien sur la barre d'outils ne doit pas la remplacer par un site.
-            let url = request.map(|r| text(&r.url())).unwrap_or_default();
-            i32::from(self.id < FIRST_TAB && !url.starts_with("ferrox://"))
+            let Some(request) = request else { return 0 };
+            let url = text(&request.url());
+            if self.id < FIRST_TAB {
+                // Déposer un lien sur la barre d'outils ne doit pas la remplacer par un site.
+                return i32::from(!url.starts_with("ferrox://"));
+            }
+            if !is_main(frame) || !url.starts_with("http") {
+                return 0;
+            }
+            let id = owner(self.id, browser);
+            let config = CONFIG.read().expect("réglages");
+            if closed_now(&url, &config.focus_sites) {
+                emit(Ev::Shut(id, url));
+                return 1;
+            }
+            let safe = shield::upgrade(&url).filter(|_| config.https_only && text(&request.method()) == "GET");
+            let Some(safe) = safe else { return 0 };
+            let again = RAISED.lock().expect("adresses").insert(id, url.clone()).as_ref() == Some(&url);
+            if again && is_redirect != 0 {
+                emit(Ev::Upgraded(id, url));
+                emit(Ev::Failed(id, safe, "ce site renvoie vers une adresse non chiffrée".into()));
+            } else {
+                emit(Ev::Upgraded(id, url));
+                emit(Ev::Go(id, safe));
+            }
+            1
         }
 
         fn on_open_urlfrom_tab(
@@ -204,16 +238,23 @@ wrap_request_handler! {
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             is_navigation: i32,
             _is_download: i32,
             _request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            let url = text(&request?.url());
-            let external = url.starts_with("mailto:") || url.starts_with("tel:");
-            (is_navigation != 0 && external).then(External::new)
+            let request = request?;
+            let url = text(&request.url());
+            let page = is_navigation != 0 && is_main(frame);
+            if page {
+                return (url.starts_with("mailto:") || url.starts_with("tel:")).then(External::new);
+            }
+            let blocked = self.id >= FIRST_TAB
+                && CONFIG.read().expect("réglages").block_trackers
+                && shield::is_tracker(&url, &text(&request.first_party_for_cookies()));
+            blocked.then(Blocked::new)
         }
 
         fn auth_credentials(
@@ -245,6 +286,24 @@ wrap_request_handler! {
     }
 }
 
+// Requête vers un traqueur : annulée avant de partir.
+wrap_resource_request_handler! {
+    struct Blocked;
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            shield::count();
+            ReturnValue::CANCEL
+        }
+    }
+}
+
 wrap_resource_request_handler! {
     struct External;
 
@@ -263,26 +322,73 @@ wrap_resource_request_handler! {
     }
 }
 
+/// Identité de ce Chromium, telle qu'il la donne aux sites : Prism doit se présenter comme lui.
+fn agent() -> String {
+    let system = if MAC {
+        "Macintosh; Intel Mac OS X 10_15_7"
+    } else if cfg!(target_os = "windows") {
+        "Windows NT 10.0; Win64; x64"
+    } else {
+        "X11; Linux x86_64"
+    };
+    format!(
+        "Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36",
+        sys::CHROME_VERSION_MAJOR
+    )
+}
+
+fn download_folder() -> PathBuf {
+    let chosen = PathBuf::from(&CONFIG.read().expect("réglages").download_dir);
+    if chosen.is_dir() { chosen } else { downloads_dir() }
+}
+
 wrap_download_handler! {
-    struct Downloads;
+    struct Downloads { id: u32 }
 
     impl DownloadHandler {
         // La crate `cef` répond 0 par défaut là où CEF répond oui en C++ (idem `can_*` de la fenêtre).
-        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> i32 {
+        fn can_download(&self, _browser: Option<&mut Browser>, url: Option<&CefString>, method: Option<&CefString>) -> i32 {
+            // La réponse à un formulaire ne se redemande pas par sa seule adresse.
+            if string(method) != "GET" {
+                DIRECT.lock().expect("téléchargements").insert(string(url));
+            }
             1
         }
 
         fn on_before_download(
             &self,
-            _browser: Option<&mut Browser>,
-            _item: Option<&mut DownloadItem>,
+            browser: Option<&mut Browser>,
+            item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
-            let Some(callback) = callback else { return 0 };
-            let path = unique_path(&downloads_dir(), &string(suggested_name));
-            let ask = CONFIG.read().expect("réglages").ask_download;
-            callback.cont(Some(&path.to_string_lossy().as_ref().into()), ask.into());
+            let (Some(callback), Some(item)) = (callback, item) else { return 0 };
+            let path = unique_path(&download_folder(), &string(suggested_name));
+            let (ask, prism) = {
+                let config = CONFIG.read().expect("réglages");
+                (config.ask_download, config.prism)
+            };
+            let (url, last) = (text(&item.original_url()), text(&item.url()));
+            let direct = {
+                let mut direct = DIRECT.lock().expect("téléchargements");
+                direct.remove(&url) | direct.remove(&last)
+            };
+            if prism && !direct && url.starts_with("http") && last.starts_with("http") {
+                let page = browser.as_deref().and_then(ImplBrowser::main_frame).map(|f| text(&f.url())).unwrap_or_default();
+                let order = Order {
+                    url,
+                    final_url: last,
+                    name: string(suggested_name), // sans « (1) » : Prism a son propre dossier
+                    referrer: if page.starts_with("http") { page } else { String::new() },
+                    cookies: String::new(),
+                    agent: agent(),
+                    mime: text(&item.mime_type()),
+                    size: item.total_bytes(),
+                };
+                emit(Ev::Offer(owner(self.id, browser), Offer { id: item.id(), order, path, ask, start: callback.clone() }));
+            } else {
+                callback.cont(Some(&path.to_string_lossy().as_ref().into()), ask.into());
+            }
             1
         }
 
@@ -293,7 +399,6 @@ wrap_download_handler! {
             callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = item else { return };
-            let path = text(&item.full_path());
             let state = if item.is_complete() != 0 {
                 DlState::Done
             } else if item.is_canceled() != 0 || item.is_interrupted() != 0 {
@@ -301,16 +406,16 @@ wrap_download_handler! {
             } else {
                 DlState::Running
             };
-            if path.is_empty() && state == DlState::Running {
-                return; // emplacement pas encore choisi
-            }
             let download = Download {
                 id: item.id(),
-                path: path.into(),
-                percent: item.percent_complete(),
+                url: text(&item.original_url()),
+                path: text(&item.full_path()).into(),
                 received: item.received_bytes(),
                 total: item.total_bytes(),
+                speed: item.current_speed(),
                 state,
+                error: if item.is_canceled() != 0 { "Annulé".into() } else { String::new() },
+                ..Download::default()
             };
             emit(Ev::Download(download, callback.cloned()));
         }
@@ -474,7 +579,17 @@ fn handle(event: Option<&KeyEvent>, reserved: bool) -> i32 {
         emit(Ev::Act("quitter-plein-ecran"));
         return 1;
     }
-    match shortcut(event.windows_key_code, event.modifiers) {
+    if *CAPTURE.lock().expect("raccourci") {
+        // Une touche de modification seule n'est que le début de la combinaison.
+        let escape = event.windows_key_code == 0x1B;
+        let combo = keys::combo(event.windows_key_code, event.modifiers).filter(|_| !escape);
+        if reserved && (escape || combo.is_some()) {
+            emit(Ev::Key(combo.unwrap_or_default()));
+        }
+        return 1;
+    }
+    let found = keys::find(&CONFIG.read().expect("réglages").keys, event.windows_key_code, event.modifiers);
+    match found {
         Some((action, first)) if first == reserved => {
             emit(Ev::Act(action));
             1
@@ -482,58 +597,6 @@ fn handle(event: Option<&KeyEvent>, reserved: bool) -> i32 {
         _ => 0,
     }
 }
-
-/// Action associée à une touche, et si elle passe avant la page.
-fn shortcut(key: i32, modifiers: u32) -> Option<(&'static str, bool)> {
-    let down = |bit: u32| modifiers & (1 << bit) != 0;
-    let (shift, ctrl, alt) = (down(1), down(2), down(3));
-    let main = if MAC { down(7) } else { ctrl };
-    // AltGr arrive comme Ctrl+Alt sous Windows : ne jamais y voir un raccourci.
-    let action = match (key, main && !alt, shift) {
-        (0x54, true, false) => ("nouveau", true),
-        (0x54, true, true) => ("rouvrir", true),
-        (0x4E, true, false) => ("nouveau", true),
-        (0x4E, true, true) => ("prive", true),
-        (0x57, true, _) => ("fermer-actif", true),
-        (0x51, true, _) => ("quitter", true),
-        (0x4C, true, false) => ("adresse", true),
-        (0x52, true, false) => ("recharger", false),
-        (0x52, true, true) => ("recharger-fort", false),
-        (0x46, true, false) => ("bande-trouver", false),
-        (0x47, true, false) => ("trouver-apres", false),
-        (0x47, true, true) => ("trouver-avant", false),
-        (0x50, true, false) => ("imprimer", false),
-        (0x44, true, false) => ("favori", false),
-        (0x48, true, false) if !MAC => ("page:history", false),
-        (0x59, true, false) if MAC => ("page:history", false),
-        (0x4F, true, true) => ("page:bookmarks", false),
-        (0x4A, true, false) => ("page:downloads", false),
-        (0xBC, true, _) => ("page:settings", false),
-        (0x55, true, false) => ("source", false),
-        (0x49, true, true) => ("outils-dev", false),
-        (0xBB | 0x6B, true, _) => ("zoom-plus", false),
-        (0xBD | 0x6D, true, _) => ("zoom-moins", false),
-        (0x30 | 0x60, true, false) => ("zoom-zero", false),
-        (0xDB, true, false) if MAC => ("precedent", false),
-        (0xDD, true, false) if MAC => ("suivant", false),
-        (n @ 0x31..=0x39, true, false) => (NUMBERS[(n - 0x31) as usize], false),
-        (0x09, _, back) if ctrl && !alt => (if back { "onglet-avant" } else { "onglet-apres" }, true),
-        (0x21, _, false) if ctrl => ("onglet-avant", true),
-        (0x22, _, false) if ctrl => ("onglet-apres", true),
-        (0x25, false, false) if alt && !ctrl && !MAC => ("precedent", false),
-        (0x27, false, false) if alt && !ctrl && !MAC => ("suivant", false),
-        (0x49, false, _) if alt && down(7) && MAC => ("outils-dev", false),
-        (0x74, _, _) => ("recharger", false),
-        (0x75, _, _) => ("adresse", false),
-        (0x72, _, back) => (if back { "trouver-avant" } else { "trouver-apres" }, false),
-        (0x7A, _, _) => ("plein-ecran", false),
-        (0x7B, _, _) => ("outils-dev", false),
-        _ => return None,
-    };
-    Some(action)
-}
-
-pub const NUMBERS: [&str; 9] = ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"];
 
 // ---------------------------------------------------------------- menu contextuel
 
@@ -760,26 +823,4 @@ wrap_window_delegate! {
 /// Une page interne connue ? Les autres hôtes `ferrox://` sont réservés à l'interface.
 pub fn is_page(name: &str) -> bool {
     PAGES.iter().any(|p| p.0 == name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shortcuts() {
-        const CTRL: u32 = 1 << 2;
-        const ALT: u32 = 1 << 3;
-        const SHIFT: u32 = 1 << 1;
-        if !MAC {
-            assert_eq!(shortcut(0x54, CTRL), Some(("nouveau", true)));
-            assert_eq!(shortcut(0x46, CTRL), Some(("bande-trouver", false)));
-            assert_eq!(shortcut(0x33, CTRL), Some(("n3", false)));
-            // AltGr+3 (« # » en AZERTY) reste une frappe normale.
-            assert_eq!(shortcut(0x33, CTRL | ALT), None);
-            assert_eq!(shortcut(0x25, ALT), Some(("precedent", false)));
-        }
-        assert_eq!(shortcut(0x09, CTRL | SHIFT), Some(("onglet-avant", true)));
-        assert_eq!(shortcut(0x54, 0), None);
-    }
 }

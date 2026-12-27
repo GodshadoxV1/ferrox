@@ -31,8 +31,8 @@
 .mod-verre[data-vue=haut] body, .mod-verre[data-vue=cote] body { background: var(--halos); }
 .mod-verre:is(.page, [data-vue=newtab]:not(.fond)) body { background: var(--halos) fixed; }
 .mod-verre :is(.barre, .favoris, .bandeau) { background: none; }
-.mod-verre :is(.omni, .recherche, .onglet.actif, .choix, .champ, textarea, .btn, .module, .couleurs label, .carte, .volets aside button.ici) {
-  background: var(--verre); box-shadow: var(--reflet); color: var(--texte); backdrop-filter: blur(22px) saturate(1.7);
+.mod-verre :is(.omni, .recherche, .onglet.actif, .choix, .champ, textarea, .btn, .module, .couleurs label, .carte, .volets aside button.ici, .widget.m-verre) {
+  background: var(--verre); box-shadow: var(--reflet); color: var(--texte); backdrop-filter: blur(var(--verre-flou)) saturate(1.7);
 }
 /* Du verre sur du verre blanchit : dans une carte, il s'allège. */
 .mod-verre .carte > * { --verre: light-dark(rgb(255 255 255 / .4), rgb(255 255 255 / .06)); }
@@ -55,7 +55,7 @@
 .mod-linear .onglet { font-weight: 500; }
 .mod-linear.vertical .onglet.actif { background: color-mix(in srgb, var(--texte) 8%, transparent); }
 .mod-linear:is(.page, [data-vue=newtab]:not(.fond)) body { background: radial-gradient(70% 420px at 50% -80px, color-mix(in oklab, var(--accent) 26%, transparent), transparent) no-repeat, var(--barre); }
-.mod-linear :is(h1, #heure) { font-weight: 560; letter-spacing: -.04em; }
+.mod-linear :is(h1, .heure) { font-weight: 560; letter-spacing: -.04em; }
 .mod-linear .btn.fort { background: linear-gradient(color-mix(in srgb, var(--accent) 88%, #fff), var(--accent)); }
 .m-linear :is(.o, .c) { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .13); }
 .m-linear .b { background: radial-gradient(circle at 50% -10%, color-mix(in oklab, var(--c4) 40%, transparent), transparent 70%), var(--c1) !important; }
@@ -65,7 +65,7 @@
 .mod-notion .omni:not(:focus-within) { background: none; }
 .mod-notion .omni:not(:focus-within):hover { background: var(--champ); }
 .mod-notion.vertical .onglet.actif { background: color-mix(in srgb, var(--texte) 8%, transparent); font-weight: 600; }
-.mod-notion :is(h1, #heure) { font-family: ui-serif, Georgia, "Times New Roman", serif; font-weight: 600; letter-spacing: -.02em; }
+.mod-notion :is(h1, .heure) { font-family: ui-serif, Georgia, "Times New Roman", serif; font-weight: 600; letter-spacing: -.02em; }
 .mod-notion .recherche { background: var(--barre); box-shadow: 0 0 0 1px var(--trait), 0 4px 14px rgb(0 0 0 / .06); }
 .m-notion .b { box-shadow: -1px 0 rgb(0 0 0 / .1); }
 
@@ -76,7 +76,7 @@
 .mod-terminal .btn.fort { background: var(--accent); }
 .mod-terminal .recherche .ico { display: none; }
 .mod-terminal .recherche::before { content: "$"; color: var(--accent); font-size: 17px; }
-.mod-terminal :is(h1, #heure) { font-weight: 500; letter-spacing: -.05em; color: var(--accent); text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 55%, transparent); }
+.mod-terminal :is(h1, .heure) { font-weight: 500; letter-spacing: -.05em; color: var(--accent); text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 55%, transparent); }
 .mod-terminal:is(.page, [data-vue=newtab]:not(.fond)) body { background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / .2) 2px 4px) fixed, var(--barre); }
 .m-terminal .b { background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / .35) 2px 4px), var(--c1) !important; }
 .m-terminal .c { background: none !important; box-shadow: inset 0 0 0 1px var(--c4); }
@@ -87,7 +87,7 @@
 .mod-neon .onglet.actif { text-shadow: var(--lueur); }
 .mod-neon :is(.omni, .recherche) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .mod-neon :is(.omni, .recherche):focus-within, .mod-neon .module[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent), var(--lueur); }
-.mod-neon :is(h1, #heure) { font-weight: 700; text-shadow: var(--lueur); }
+.mod-neon :is(h1, .heure) { font-weight: 700; text-shadow: var(--lueur); }
 .mod-neon .btn.fort { box-shadow: var(--lueur); }
 .mod-neon[data-vue=newtab]:not(.fond) body { background: linear-gradient(var(--cadre), color-mix(in oklab, var(--accent) 34%, var(--cadre)) 62%, var(--cadre) 62.2%); }
 .mod-neon[data-vue=newtab]:not(.fond) body::before {
@@ -105,7 +105,7 @@
 .mod-material .barre { border-radius: 22px 22px 0 0; }
 .mod-material .recherche { height: 60px; border-radius: 30px; }
 .mod-material .choix input:checked + span { background: color-mix(in srgb, var(--accent) 24%, var(--barre)); color: var(--texte); font-weight: 600; }
-.mod-material #heure { font-weight: 400; color: var(--accent); }
+.mod-material .heure { font-weight: 400; color: var(--accent); }
 .m-material .o { border-radius: var(--r) !important; margin-bottom: 6px; background: color-mix(in srgb, var(--c4) 24%, var(--c1)) !important; }
 
 /* Néo-brutaliste */
@@ -119,7 +119,7 @@
 .mod-brut .btn:active { translate: 2px 2px; box-shadow: none; }
 .mod-brut .recherche:focus-within { box-shadow: 6px 6px 0 var(--accent); }
 .mod-brut .module[aria-pressed=true] { box-shadow: 6px 6px 0 var(--accent); }
-.mod-brut :is(h1, h2, #heure) { font-weight: 850; letter-spacing: -.04em; }
+.mod-brut :is(h1, h2, .heure) { font-weight: 850; letter-spacing: -.04em; }
 .mod-brut[data-vue=newtab]:not(.fond) body { background: var(--cadre); }
 .m-brut :is(.o, .b, .c) { border: 2px solid var(--c3); }
 .m-brut .a { background: var(--c4) !important; box-shadow: 2px 2px 0 var(--c3); }

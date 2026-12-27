@@ -1,22 +1,39 @@
 //! État de l'application et boucle d'événements (fil d'interface de CEF).
 
+mod files;
+mod home;
+mod tabs;
+
+pub use files::Offer;
+pub use home::closed_now;
+
 use crate::{
-    handlers::{FULLSCREEN, MENU, MainWindow, NEXT_ID, NUMBERS, QUITTING, TabClient, TabView, is_page},
-    import, modules,
+    archive::Restore,
+    ext,
+    focus::Phase,
+    handlers::{FULLSCREEN, MENU, MainWindow, NEXT_ID, QUITTING, TabClient, TabView, is_page},
+    import::{self, Found, Preview},
+    keys::NUMBERS,
+    meteo::Weather,
+    modules,
     nav::{self, Suggestion},
-    scheme::{self, CONFIG, Factory, Msg, SCHEME, text},
-    store::{Link, Store, Theme, data_dir, rgb},
-    suggest,
-    view::{self, DlState, Download, TabInfo},
+    net, prism,
+    scheme::{CONFIG, Factory, Msg, SCHEME, text},
+    settings::{self, Facts},
+    shield,
+    store::{Engine, Group, Link, Space, Store, Theme, data_dir, now, rgb},
+    vault::Vault,
+    view::{self, Bar, Download, TabInfo},
+    widgets::{Live, Widget},
 };
 use cef::{rc::*, *};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
-        Mutex,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -56,6 +73,26 @@ pub enum Ev {
     Found(i32, i32),
     Suggested(String, Vec<String>),
     Download(Download, Option<DownloadItemCallback>),
+    Offer(u32, Offer),
+    /// Réponse de Prism pour un téléchargement proposé.
+    Handed(u32, Option<prism::Answer>),
+    Prism(Option<Vec<Download>>),
+    PrismPoll,
+    PrismSeen(bool),
+    Go(u32, String),
+    /// Adresse HTTP que Ferrox vient de passer en HTTPS.
+    Upgraded(u32, String),
+    Shut(u32, String),
+    Key(String),
+    Picked(&'static str, PathBuf),
+    Reading(String),
+    Examined(String, Result<Found, String>),
+    BackedUp(String),
+    City(String, Vec<u8>),
+    Weather(String, Weather),
+    Timer,
+    Quiet,
+    Prefs,
     Permission(u32, u64, String, String, PermissionPromptCallback),
     PermissionGone(u64),
     Media(u32, String, String, u32, MediaAccessCallback),
@@ -84,15 +121,68 @@ wrap_task! {
 }
 
 wrap_task! {
-    struct Later { tick: bool }
+    struct Later { event: Arc<Mutex<Option<Ev>>> }
     impl Task {
-        fn execute(&self) { emit(if self.tick { Ev::Tick } else { Ev::Save }); }
+        fn execute(&self) {
+            if let Some(event) = self.event.lock().expect("tâche").take() {
+                emit(event);
+            }
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct Prefs;
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, _context: Option<&mut RequestContext>) { emit(Ev::Prefs); }
     }
 }
 
 wrap_completion_callback! {
     struct Cleared;
     impl CompletionCallback {}
+}
+
+/// Émet un événement plus tard.
+fn later(event: Ev, milliseconds: u64) {
+    let event = Arc::new(Mutex::new(Some(event)));
+    post_delayed_task(ThreadId::UI, Some(&mut Later::new(event)), milliseconds as i64);
+}
+
+/// Données lues avant Chromium, dont le démarrage dépend de certains réglages.
+static START: Mutex<Option<Store>> = Mutex::new(None);
+/// Extensions chargées pour cette session.
+static LOADED: OnceLock<String> = OnceLock::new();
+static RELAUNCH: AtomicBool = AtomicBool::new(false);
+
+/// À appeler une fois, dans le processus principal seulement.
+pub fn start() {
+    let store = Store::load(data_dir());
+    CONFIG.write().expect("réglages").clone_from(&store.config);
+    _ = LOADED.set(ext::enabled(&store.config.extensions));
+    *START.lock().unwrap_or_else(PoisonError::into_inner) = Some(store);
+}
+
+pub fn extensions() -> &'static str {
+    LOADED.get().map_or("", String::as_str)
+}
+
+pub fn languages() -> String {
+    let config = CONFIG.read().expect("réglages");
+    let list = config.languages.split(',').map(str::trim);
+    let list: Vec<&str> =
+        list.filter(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).collect();
+    if list.is_empty() { "fr-FR,fr,en-US,en".into() } else { list.join(",") }
+}
+
+/// À appeler une fois Chromium arrêté : son dossier n'accepte qu'un processus.
+pub fn relaunch_if_asked() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if RELAUNCH.load(Relaxed)
+        && let Err(error) = Command::new(exe).spawn()
+    {
+        eprintln!("Redémarrage impossible : {error}");
+    }
 }
 
 /// Appelable depuis n'importe quel fil.
@@ -188,6 +278,10 @@ struct Tab {
     /// La page d'erreur a remplacé la page en échec.
     error_shown: bool,
     probe: Option<Registration>,
+    /// Adresse fermée par une séance de travail.
+    shut: Option<String>,
+    /// Adresse d'origine d'une page passée en HTTPS, pour pouvoir y revenir si le site n'en a pas.
+    plain: Option<String>,
 }
 
 impl Tab {
@@ -201,6 +295,8 @@ impl Tab {
             error: None,
             error_shown: false,
             probe: None,
+            shut: None,
+            plain: None,
         }
     }
 
@@ -215,6 +311,19 @@ enum Band {
     Permission(u32, u64, String, String, PermissionPromptCallback),
     Media(u32, String, String, u32, MediaAccessCallback),
     Auth(u32, String, String, String, AuthCallback),
+    /// Fin d'un minuteur : widget, phase finie, phase proposée.
+    Phase(u32, Phase, Option<Phase>),
+}
+
+/// Menu affiché.
+#[derive(PartialEq)]
+enum Shown {
+    Main,
+    Spaces,
+    Tab(u32),
+    Group(u32),
+    /// Comptes à choisir pour remplir un formulaire.
+    Logins(String),
 }
 
 #[derive(PartialEq)]
@@ -257,17 +366,57 @@ struct App {
     downloads: Vec<(Download, Option<DownloadItemCallback>)>,
     closed: Vec<Link>,
     private: Option<RequestContext>,
-    granted: HashSet<(String, u32)>,
     urls: Vec<String>,
     saving: bool,
     leaving: bool,
     fullscreen: bool,
+    groups: Vec<Group>,
+    spaces: Vec<Space>,
+    /// Espace de travail affiché ; 0 est le principal.
+    space: u32,
+    shown: Shown,
+    menu_at: (i32, i32),
+    /// Le système est en mode sombre.
+    dark: bool,
+    live: Live,
+    /// Dernière demande de météo par ville.
+    asked: HashMap<String, u64>,
+    /// Requêtes en cours : les lâcher les annulerait.
+    requests: Vec<Urlrequest>,
+    /// Dispositions précédentes de la page Nouvel onglet.
+    undo: Vec<Vec<Widget>>,
+    wall_turned: u64,
+    /// Fin de la pause accordée à une séance de travail.
+    focus_pause: u64,
+    offers: Vec<Offer>,
+    /// Annulation chez Chromium des téléchargements dont la destination n'est pas encore fixée.
+    held: HashMap<u32, DownloadItemCallback>,
+    handed: HashSet<u32>,
+    /// Phrase sur Prism, en tête des téléchargements.
+    notice: String,
+    prism_there: bool,
+    /// Un téléchargement s'est terminé depuis la dernière visite de la page.
+    fresh: bool,
+    preview: Option<Preview>,
+    /// Joindre à la sauvegarde l'historique, et les fonds, sons et extensions.
+    backup: (bool, bool),
+    restore: Option<Restore>,
+    /// Les données viennent d'être remplacées sur le disque : ne plus rien y écrire.
+    frozen: bool,
+    vault: Option<Result<Vault, String>>,
+    has_vault: bool,
+    /// Compte dont le mot de passe est affiché.
+    reveal: u32,
+    capture: String,
+    editing: String,
+    /// Ouvrir l'éditeur dès que la page Nouvel onglet est prête.
+    edit: bool,
 }
 
 impl App {
     fn new() -> Self {
-        let store = Store::load(data_dir());
-        CONFIG.write().expect("réglages").clone_from(&store.config);
+        let store = START.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let store = store.unwrap_or_else(|| Store::load(data_dir()));
         Self {
             store,
             tabs: Vec::new(),
@@ -287,11 +436,38 @@ impl App {
             downloads: Vec::new(),
             closed: Vec::new(),
             private: None,
-            granted: HashSet::new(),
             urls: Vec::new(),
             saving: false,
             leaving: false,
             fullscreen: false,
+            groups: Vec::new(),
+            spaces: Vec::new(),
+            space: 0,
+            shown: Shown::Main,
+            menu_at: (0, 0),
+            dark: false,
+            live: Live::default(),
+            asked: HashMap::new(),
+            requests: Vec::new(),
+            undo: Vec::new(),
+            wall_turned: now(),
+            focus_pause: 0,
+            offers: Vec::new(),
+            held: HashMap::new(),
+            handed: HashSet::new(),
+            notice: String::new(),
+            prism_there: false,
+            fresh: false,
+            preview: None,
+            backup: (true, true),
+            restore: None,
+            frozen: false,
+            vault: None,
+            has_vault: Vault::exists(),
+            reveal: 0,
+            capture: String::new(),
+            editing: String::new(),
+            edit: false,
         }
     }
 
@@ -320,7 +496,9 @@ impl App {
                 register_scheme_handler_factory(Some(&SCHEME.into()), None, Some(&mut Factory::new()));
                 let frameless = !self.store.config.native_frame;
                 window_create_top_level(Some(&mut MainWindow::new(frameless)));
-                post_delayed_task(ThreadId::UI, Some(&mut Later::new(true)), 60_000);
+                later(Ev::Tick, 60_000);
+                self.apply_prefs();
+                self.timer(); // une séance a pu finir pendant que Ferrox était fermé
             }
             Ev::Window(window) => self.build(window),
             Ev::Created(id, browser) => {
@@ -329,6 +507,9 @@ impl App {
                     return;
                 }
                 if let Some(tab) = self.tab(id) {
+                    if let Some(host) = browser.host().filter(|_| tab.info.muted) {
+                        host.set_audio_muted(1);
+                    }
                     tab.browser = Some(browser);
                 }
             }
@@ -424,24 +605,45 @@ impl App {
                     self.show_suggestions();
                 }
             }
-            Ev::Download(item, callback) => {
-                match self.downloads.iter_mut().find(|(d, _)| d.id == item.id) {
-                    Some(slot) => *slot = (item, callback),
-                    None => self.downloads.push((item, callback)),
+            Ev::Download(item, callback) => self.download(item, callback),
+            Ev::Offer(tab, offer) => self.offer(tab, offer),
+            Ev::Handed(id, answer) => self.handed(id, answer),
+            Ev::Prism(state) => self.prism_state(state),
+            Ev::PrismPoll => self.poll_prism(),
+            Ev::PrismSeen(there) => {
+                if self.prism_there != there {
+                    self.prism_there = there;
+                    self.render_settings();
                 }
-                self.render_pages("downloads");
             }
-            Ev::Permission(tab, id, origin, wants, callback) => {
-                self.bands.push_back(Band::Permission(tab, id, origin, wants, callback));
+            Ev::Go(id, url) => self.go(id, &url),
+            Ev::Upgraded(id, url) => {
+                if let Some(tab) = self.tab(id) {
+                    tab.plain = Some(url);
+                }
             }
+            Ev::Shut(id, url) => self.shut(id, url),
+            Ev::Key(combo) => self.key(combo),
+            Ev::Picked(purpose, path) => self.picked(purpose, path),
+            Ev::Reading(text) => self.import_say(&text),
+            Ev::Examined(name, found) => self.examined(name, found),
+            Ev::BackedUp(text) => self.update_settings(&[("retour-sauvegarde", view::esc(&text))]),
+            Ev::City(city, body) => self.city(city, &body),
+            Ev::Weather(city, weather) => self.weather(city, weather),
+            Ev::Timer => self.timer(),
+            Ev::Quiet => self.quiet(),
+            Ev::Prefs => self.apply_prefs(),
+            Ev::Permission(tab, id, origin, wants, callback) => match self.answered(tab, &origin, &wants) {
+                Some(true) => callback.cont(PermissionRequestResult::ACCEPT),
+                Some(false) => callback.cont(PermissionRequestResult::DENY),
+                None => self.bands.push_back(Band::Permission(tab, id, origin, wants, callback)),
+            },
             Ev::PermissionGone(id) => self.bands.retain(|b| !matches!(b, Band::Permission(_, i, ..) if *i == id)),
-            Ev::Media(tab, origin, wants, bits, callback) => {
-                if self.granted.contains(&(origin.clone(), bits)) {
-                    callback.cont(bits);
-                } else {
-                    self.bands.push_back(Band::Media(tab, origin, wants, bits, callback));
-                }
-            }
+            Ev::Media(tab, origin, wants, bits, callback) => match self.answered(tab, &origin, &wants) {
+                Some(true) => callback.cont(bits),
+                Some(false) => callback.cancel(),
+                None => self.bands.push_back(Band::Media(tab, origin, wants, bits, callback)),
+            },
             Ev::Auth(tab, host, callback) => {
                 self.bands.push_front(Band::Auth(tab, host, String::new(), String::new(), callback));
                 if tab == self.active {
@@ -473,9 +675,44 @@ impl App {
             }
             Ev::Tick => {
                 self.probe_idle();
-                post_delayed_task(ThreadId::UI, Some(&mut Later::new(true)), 60_000);
+                self.turn_wall();
+                self.ask_weather();
+                later(Ev::Tick, 60_000);
             }
             Ev::Idle(id) => self.sleep(id),
+        }
+    }
+
+    /// Réponse déjà donnée à ce site. Un onglet privé redemande toujours.
+    fn answered(&mut self, tab: u32, origin: &str, wants: &str) -> Option<bool> {
+        let private = self.tab(tab).is_none_or(|t| t.info.private);
+        let answers = self.store.config.sites.get(origin.trim_end_matches('/')).filter(|_| !private)?;
+        answers.get(wants).copied()
+    }
+
+    /// Retient la réponse, sauf pour un partage d'écran, à redemander chaque fois.
+    fn remember_answer(&mut self, tab: u32, origin: &str, wants: String, yes: bool) {
+        if self.tab(tab).is_some_and(|t| !t.info.private) && !wants.contains("écran") && !wants.contains("son de") {
+            self.store.config.sites.entry(origin.trim_end_matches('/').into()).or_default().insert(wants, yes);
+            self.save_soon();
+        }
+    }
+
+    /// Réglages de Chromium lui-même.
+    fn apply_prefs(&self) {
+        let config = &self.store.config;
+        for context in [request_context_get_global_context(), self.private.clone()].into_iter().flatten() {
+            let set = |name: &str, fill: &dyn Fn(&Value)| {
+                if let Some(mut value) = value_create() {
+                    fill(&value);
+                    let mut error = CefString::from(""); // `default()` donnerait un pointeur nul, que CEF refuse
+                    if context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 0 {
+                        eprintln!("Réglage {name} refusé par Chromium : {error}");
+                    }
+                }
+            };
+            set("enable_do_not_track", &|v| _ = v.set_bool(config.do_not_track.into()));
+            set("profile.cookie_controls_mode", &|v| _ = v.set_int(config.block_cookies.into()));
         }
     }
 
@@ -537,21 +774,33 @@ impl App {
     fn restore(&mut self) {
         let session = std::mem::take(&mut self.store.session);
         if self.store.config.restore {
-            for link in &session.tabs {
-                let mut tab = Tab::new(NEXT_ID.fetch_add(1, Relaxed), &link.url);
-                tab.info.title.clone_from(&link.title);
+            for saved in &session.tabs {
+                let mut tab = Tab::new(NEXT_ID.fetch_add(1, Relaxed), &saved.url);
+                tab.info.title.clone_from(&saved.title);
+                (tab.info.pinned, tab.info.group, tab.info.space) = (saved.pinned, saved.group, saved.space);
                 self.tabs.push(tab);
             }
+            self.groups = session.groups;
         }
+        self.spaces = session.spaces;
+        for tab in &mut self.tabs {
+            if !self.spaces.iter().any(|s| s.id == tab.info.space) {
+                tab.info.space = 0;
+            }
+        }
+        let first = self.tabs.get(session.active).or(self.tabs.first()).map(|t| t.info.id);
+        self.arrange();
         let urls = std::mem::take(&mut self.urls);
+        if let Some(id) = first.filter(|_| urls.is_empty()) {
+            self.activate(id);
+        }
         for url in &urls {
             self.open(url, false, false, None);
         }
-        if urls.is_empty() {
-            match self.tabs.get(session.active).or(self.tabs.first()).map(|t| t.info.id) {
-                Some(id) => self.activate(id),
-                None => self.open(&self.home(), false, false, None),
-            }
+        if !self.store.config.welcomed {
+            self.open("ferrox://welcome/", false, false, None);
+        } else if self.tabs.is_empty() {
+            self.open(&self.home(), false, false, None);
         }
     }
 
@@ -573,8 +822,12 @@ impl App {
     }
 
     fn sync_dark_mode(&self) {
-        let dark = self.store.config.current_theme().is_dark();
-        let variant = if dark { ColorVariant::DARK } else { ColorVariant::LIGHT };
+        let config = &self.store.config;
+        let variant = match config.current_theme().is_dark() {
+            _ if config.auto_theme => ColorVariant::SYSTEM,
+            true => ColorVariant::DARK,
+            false => ColorVariant::LIGHT,
+        };
         for context in [request_context_get_global_context(), self.private.clone()].into_iter().flatten() {
             context.set_chrome_color_scheme(variant, 0);
         }
@@ -624,11 +877,15 @@ impl App {
         if home.trim().is_empty() { NEWTAB.into() } else { nav::resolve(&self.store.config, home) }
     }
 
-    fn insert(&mut self, tab: Tab, after: Option<u32>) {
+    fn insert(&mut self, mut tab: Tab, after: Option<u32>) {
         self.leaving = false;
+        tab.info.space = self.space;
         let at = after.and_then(|id| self.tabs.iter().position(|t| t.info.id == id));
+        if let Some(at) = at {
+            (tab.info.space, tab.info.group) = (self.tabs[at].info.space, self.tabs[at].info.group);
+        }
         self.tabs.insert(at.map_or(self.tabs.len(), |i| i + 1), tab);
-        self.save_soon();
+        self.arrange();
     }
 
     fn open(&mut self, url: &str, private: bool, background: bool, after: Option<u32>) {
@@ -650,7 +907,8 @@ impl App {
         let (url, private) = (tab.info.url.clone(), tab.info.private);
         if private && self.private.is_none() {
             // Sans dossier de cache, tout reste en mémoire et disparaît avec le contexte.
-            let context = request_context_create_context(Some(&RequestContextSettings::default()), None);
+            let context =
+                request_context_create_context(Some(&RequestContextSettings::default()), Some(&mut Prefs::new()));
             if let Some(context) = &context {
                 context.register_scheme_handler_factory(Some(&SCHEME.into()), None, Some(&mut Factory::new()));
             }
@@ -689,6 +947,9 @@ impl App {
             old.used = Instant::now();
         }
         self.active = id;
+        if let Some(space) = self.current().map(|t| t.info.space) {
+            self.space = space;
+        }
         for tab in &self.tabs {
             if let Some(view) = &tab.view {
                 view.set_visible((tab.info.id == id).into());
@@ -735,6 +996,7 @@ impl App {
                 self.closed.remove(0);
             }
         }
+        let tab_space = tab.info.space;
         drop(tab);
         if !self.tabs.iter().any(|t| t.info.private) {
             self.private = None;
@@ -751,10 +1013,13 @@ impl App {
                 window.close();
             }
         } else if self.active == id && !self.leaving {
-            let next = self.tabs[index.min(self.tabs.len() - 1)].info.id;
+            // Le voisin de droite, sinon celui de gauche, en restant si possible dans le même espace.
+            let near = |t: &&Tab| t.info.space == tab_space;
+            let next = self.tabs[index..].iter().find(near).or(self.tabs[..index].iter().rev().find(near));
+            let next = next.unwrap_or(&self.tabs[index.min(self.tabs.len() - 1)]).info.id;
             self.activate(next);
         }
-        self.save_soon();
+        self.arrange();
     }
 
     fn detach(&self, tab: &Tab) {
@@ -764,6 +1029,9 @@ impl App {
     }
 
     fn quit(&mut self) {
+        if self.leaving {
+            return;
+        }
         self.save();
         self.leaving = true;
         let ids: Vec<u32> = self.tabs.iter().map(|t| t.info.id).collect();
@@ -773,9 +1041,9 @@ impl App {
     }
 
     fn cycle(&mut self, step: usize) {
-        if let Some(index) = self.tabs.iter().position(|t| t.info.id == self.active) {
-            let next = self.tabs[(index + step) % self.tabs.len()].info.id;
-            self.activate(next);
+        let list: Vec<u32> = self.visible().map(|t| t.info.id).collect();
+        if let Some(index) = list.iter().position(|id| *id == self.active) {
+            self.activate(list[(index + step) % list.len()]);
         }
     }
 
@@ -851,6 +1119,7 @@ impl App {
             tab.info.title.clear();
         }
         tab.error = None;
+        tab.plain = None;
         tab.info.url.clone_from(&url);
         let private = tab.info.private;
         if !private && (url.starts_with("https://") || url.starts_with("http://")) {
@@ -897,13 +1166,16 @@ impl App {
         let config = &self.store.config;
         let blank = TabInfo::default();
         let current = self.tabs.iter().find(|t| t.info.id == self.active).map_or(&blank, |t| &t.info);
-        let infos: Vec<&TabInfo> = self.tabs.iter().map(|t| &t.info).collect();
-        let running: Vec<i32> =
-            self.downloads.iter().filter(|(d, _)| d.state == DlState::Running).map(|(d, _)| d.percent.max(0)).collect();
-        let progress = match (self.downloads.is_empty(), running.len()) {
-            (true, _) => None,
-            (_, 0) => Some(100),
-            (_, n) => Some(running.iter().sum::<i32>() / n as i32),
+        // Pas `visible` : il emprunterait toute l'application.
+        let infos: Vec<&TabInfo> = self.tabs.iter().map(|t| &t.info).filter(|t| t.space == self.space).collect();
+        let running: Vec<i32> = self.downloads.iter().filter(|(d, _)| d.active()).map(|(d, _)| d.percent()).collect();
+        let bar = Bar {
+            progress: match running.len() {
+                0 => self.fresh.then_some(100),
+                n => Some(running.iter().sum::<i32>() / n as i32),
+            },
+            playing: self.live.playing,
+            working: self.store.focus.working(),
         };
         let band = match self.band() {
             None => String::new(),
@@ -912,13 +1184,18 @@ impl App {
                 view::permission_band(origin, wants)
             }
             Some(Band::Auth(_, host, ..)) => view::auth_band(host),
+            Some(Band::Phase(_, phase, next)) => view::phase_band(*phase, *next),
         };
+        let mut star = view::star(self.store.is_bookmarked(&current.url));
+        if self.has_vault && current.url.starts_with("http") {
+            star = view::tool("remplir", "cle", "Remplir avec un mot de passe enregistré", true) + &star;
+        }
         let mut top = vec![
-            ("rangee", view::tab_row(config, &infos, self.active)),
-            ("nav", view::nav_buttons(config, current)),
+            ("rangee", view::tab_row(config, &infos, self.active, &self.groups, &self.spaces, self.space)),
+            ("nav", view::toolbar(config, current, &bar, true)),
             ("etat", view::security(current)),
-            ("etoile", view::star(self.store.is_bookmarked(&current.url))),
-            ("outils", view::tools(config, progress)),
+            ("etoile", star),
+            ("outils", view::toolbar(config, current, &bar, false)),
             ("favoris", view::bookmarks_bar(config, &self.store.bookmarks)),
         ];
         // « trouves » vit dans le bandeau : le recréer l'efface, il faut donc le renvoyer.
@@ -926,7 +1203,8 @@ impl App {
             self.top.sent.remove("trouves");
         }
         top.push(("bandeau", band));
-        let side = config.side_tabs.then(|| view::tab_column(&infos, self.active));
+        let side =
+            config.side_tabs.then(|| view::tab_column(&infos, self.active, &self.groups, &self.spaces, self.space));
         self.top.push(top);
         self.top.push(vec![("trouves", self.found.clone())]);
         if let Some(side) = side {
@@ -937,7 +1215,10 @@ impl App {
             Popup::Suggestions => {
                 self.pop.push(vec![("pop", view::suggestions(&self.omni.items, self.omni.selected))]);
             }
-            Popup::Menu => self.pop.push(vec![("pop", view::menu(!self.closed.is_empty()).0)]),
+            Popup::Menu => {
+                let html = self.menu().html;
+                self.pop.push(vec![("pop", html)]);
+            }
         }
     }
 
@@ -947,20 +1228,46 @@ impl App {
         let html = match tab.page() {
             _ if tab.error.is_some() => {
                 let (url, reason) = tab.error.as_ref().expect("vérifié");
-                view::error(url, reason)
+                view::error(url, reason, tab.plain.is_some() && self.store.config.https_only)
             }
-            Some("newtab") => view::newtab(&self.store, tab.info.private),
-            Some("settings") => view::settings(&self.store.config, &import::sources()),
+            Some("newtab") => crate::widgets::page(&self.store, &self.live, tab.info.private),
+            Some("settings") => settings::settings(&self.store, &self.facts()),
+            Some("welcome") => settings::welcome(&self.store, &self.facts()),
+            Some("passwords") => match &self.vault {
+                Some(vault) => settings::passwords(vault, self.reveal),
+                None => return,
+            },
+            Some("focus") => self.focus_page(tab),
             Some("history") => view::history(&self.store),
             Some("bookmarks") => view::bookmarks(&self.store),
-            Some("downloads") => view::downloads(&self.downloads.iter().map(|d| d.0.clone()).collect::<Vec<_>>()),
+            Some("downloads") => self.downloads_page(),
             _ => return,
         };
         let mut regions = HashMap::from([("contenu", html)]);
         if with_panel && tab.page() == Some("newtab") && !tab.info.private {
-            regions.insert("panneau", view::panel(&self.store.config));
+            regions.insert("panneau", settings::panel(&self.store.config));
         }
         run_in_tab(tab, &format!("window.F?.patch({})", json(&regions)));
+    }
+
+    fn facts(&self) -> Facts {
+        let version = [
+            sys::CHROME_VERSION_MAJOR,
+            sys::CHROME_VERSION_MINOR,
+            sys::CHROME_VERSION_BUILD,
+            sys::CHROME_VERSION_PATCH,
+        ]
+        .map(|n| n.to_string());
+        Facts {
+            sources: import::sources(),
+            extensions: ext::list(&self.store.config.extensions),
+            loaded: extensions().into(),
+            prism: self.prism_there,
+            engine: version.join("."),
+            blocked: shield::BLOCKED.load(Relaxed),
+            capture: self.capture.clone(),
+            editing: self.editing.clone(),
+        }
     }
 
     /// Appelé quand la page est prête et quand le moteur l'a adoptée : l'ordre des deux varie.
@@ -977,7 +1284,7 @@ impl App {
     }
 
     fn render_settings(&self) {
-        for tab in self.tabs.iter().filter(|t| matches!(t.page(), Some("settings" | "newtab"))) {
+        for tab in self.tabs.iter().filter(|t| matches!(t.page(), Some("settings" | "newtab" | "welcome"))) {
             self.render(tab, true);
         }
     }
@@ -1006,7 +1313,7 @@ impl App {
 
     fn update_settings(&self, regions: &[(&str, String)]) {
         let regions: HashMap<_, _> = regions.iter().map(|(id, html)| (*id, html)).collect();
-        for tab in self.tabs.iter().filter(|t| matches!(t.page(), Some("settings" | "newtab"))) {
+        for tab in self.tabs.iter().filter(|t| matches!(t.page(), Some("settings" | "newtab" | "welcome"))) {
             run_in_tab(tab, &format!("F.patch({})", json(&regions)));
         }
     }
@@ -1031,7 +1338,7 @@ impl App {
         }
     }
 
-    fn focus_page(&mut self) {
+    fn focus_page_view(&mut self) {
         if let Some(view) = self.current().and_then(|t| t.view.clone()) {
             view.request_focus();
         }
@@ -1086,12 +1393,18 @@ impl App {
                 self.bands.insert(index, Band::Find(text));
                 self.close_find();
             }
-            Some(Band::Permission(.., callback)) => {
+            Some(Band::Permission(tab, _, origin, wants, callback)) => {
+                self.remember_answer(tab, &origin, wants, yes);
                 callback.cont(if yes { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY });
             }
-            Some(Band::Media(_, origin, _, bits, callback)) => {
+            Some(Band::Phase(widget, _, next)) => {
+                if let Some(next) = next.filter(|_| yes) {
+                    self.start_phase(widget, next);
+                }
+            }
+            Some(Band::Media(tab, origin, wants, bits, callback)) => {
+                self.remember_answer(tab, &origin, wants, yes);
                 if yes {
-                    self.granted.insert((origin, bits));
                     callback.cont(bits);
                 } else {
                     callback.cancel();
@@ -1125,7 +1438,7 @@ impl App {
             }
             "fermer-actif" => self.close(active),
             "onglet-apres" => self.cycle(1),
-            "onglet-avant" => self.cycle(self.tabs.len().max(1) - 1),
+            "onglet-avant" => self.cycle(self.visible().count().max(1) - 1),
             "adresse" => self.top.focus("url"),
             "precedent" | "suivant" | "arreter" | "recharger" | "recharger-fort" => {
                 let failed = self.current().and_then(|t| t.error.as_ref()).map(|e| e.0.clone());
@@ -1152,7 +1465,7 @@ impl App {
             }
             "menu-fermer" => {
                 self.close_popup();
-                self.focus_page();
+                self.focus_page_view();
             }
             "bande-trouver" => {
                 self.close_find();
@@ -1207,6 +1520,37 @@ impl App {
                     if window.is_maximized() != 0 { window.restore() } else { window.maximize() }
                 }
             }
+            "dupliquer" => self.duplicate(active),
+            "epingler" | "muet" => {
+                let a = if action == "muet" { "onglet-muet" } else { "onglet-epingle" };
+                self.tab_message(0, &Msg { a: a.into(), id: active, ..Msg::default() });
+            }
+            "fermer-autres" => self.close_others(active),
+            "commande" => {
+                self.top.focus("url");
+                run(
+                    self.top.browser.as_ref(),
+                    "{ const el = document.getElementById('url'); el.value = '>'; el.setSelectionRange(1, 1); \
+                     el.dispatchEvent(new Event('input', { bubbles: true })); }",
+                );
+            }
+            "onglets-cote" => {
+                self.store.config.side_tabs = !self.store.config.side_tabs;
+                self.restyle();
+                self.render_settings();
+            }
+            "clair-sombre" => {
+                let config = &mut self.store.config;
+                let next = if config.current_theme().is_dark() { &config.theme_light } else { &config.theme_dark };
+                config.theme = next.clone();
+                config.auto_theme = false;
+                self.restyle();
+                self.render_settings();
+            }
+            "fond-suivant" => self.next_wall(),
+            "ambiance" => self.toggle_sound(),
+            "travail" => self.toggle_work(),
+            "relancer" => self.relaunch(),
             "quitter" => self.quit(),
             "bande-oui" => self.answer_band(true),
             "bande-non" => self.answer_band(false),
@@ -1215,7 +1559,7 @@ impl App {
                     self.page(name);
                 } else if let Some(n) = NUMBERS.iter().position(|k| *k == action) {
                     // Ctrl+9 va au dernier onglet, comme dans Chrome.
-                    let tab = if n == 8 { self.tabs.last() } else { self.tabs.get(n) };
+                    let tab = if n == 8 { self.visible().next_back() } else { self.visible().nth(n) };
                     if let Some(id) = tab.map(|t| t.info.id) {
                         self.activate(id);
                     }
@@ -1229,10 +1573,14 @@ impl App {
         // et la session serait réécrite avec les onglets déjà fermés en moins.
         if !matches!(msg.a.as_str(), "omni-sort" | "pret" | "quitter") {
             self.leaving = false;
+            RELAUNCH.store(false, Relaxed);
         }
         let same = |b: &Option<Browser>| b.as_ref().is_some_and(|b| b.identifier() == browser);
         let sender = self.tabs.iter().find(|t| same(&t.browser)).map(|t| t.info.id);
         let from = sender.unwrap_or(self.active);
+        if self.tab_message(browser, &msg) || self.file_message(from, &msg) || self.home_message(from, &msg) {
+            return;
+        }
         match msg.a.as_str() {
             "pret" => match msg.v.as_str() {
                 "haut" | "cote" | "pop" => {
@@ -1248,29 +1596,32 @@ impl App {
                         }
                     }
                 }
-                _ => {
-                    self.history = (String::new(), view::HISTORY_STEP);
+                page => {
+                    match page {
+                        "history" => self.history = (String::new(), view::HISTORY_STEP),
+                        "newtab" if self.store.config.wall_every == "onglet" => self.next_wall(),
+                        "passwords" => _ = self.open_vault(),
+                        "downloads" => self.seen(),
+                        "settings" | "welcome" => {
+                            std::thread::spawn(|| emit(Ev::PrismSeen(prism::find().is_some())));
+                        }
+                        _ => {}
+                    }
                     self.render_tab(from);
+                    self.ask_weather();
+                    if page == "newtab" && std::mem::take(&mut self.edit) {
+                        self.patch_script(from, "F.edition(true)");
+                    }
                 }
             },
+            "systeme" => {
+                self.dark = msg.v == "true";
+                if self.store.config.auto_theme {
+                    self.follow_system();
+                }
+            }
             "onglet" => self.activate(msg.id),
             "fermer" => self.close(msg.id),
-            "deplacer" => {
-                let place = |id: u32| self.tabs.iter().position(|t| t.info.id == id);
-                if let (Some(a), Some(b)) = (place(msg.id), msg.v.parse().ok().and_then(place)) {
-                    let tab = self.tabs.remove(a);
-                    self.tabs.insert(b, tab);
-                    self.save_soon();
-                }
-            }
-            "menu" => {
-                if self.popup == Popup::Menu {
-                    self.close_popup();
-                } else {
-                    let width = 310;
-                    self.show_popup(Popup::Menu, (msg.x - width).max(0), msg.y + 4, width, view::menu(true).1);
-                }
-            }
             "ouvrir" => self.go(self.active, &msg.v),
             "ouvrir-ici" => self.go(from, &msg.v),
             "ouvrir-fond" => self.open(&msg.v, false, true, Some(self.active)),
@@ -1280,6 +1631,78 @@ impl App {
                     self.go(from, &url);
                 }
             }
+            "ouvrir-onglet" => self.open(&msg.v, false, false, Some(from)),
+            "edition" => match self.tabs.iter().find(|t| t.page() == Some("newtab") && !t.info.private).map(|t| t.info.id) {
+                Some(id) => {
+                    self.activate(id);
+                    self.patch_script(id, "F.edition(true)");
+                }
+                None => {
+                    self.edit = true;
+                    self.open(NEWTAB, false, false, Some(from));
+                }
+            },
+            "bienvenue-fin" => {
+                self.store.config.welcomed = true;
+                self.save_soon();
+                self.go(from, NEWTAB);
+            }
+            "sans-chiffrement" => {
+                if let Some(url) = self.tab(from).and_then(|t| t.plain.take()) {
+                    shield::allow_plain(&url);
+                    self.go(from, &url);
+                }
+            }
+            "site-oubli" => self.forget_site(&msg.v),
+            "remettre" => {
+                self.remember();
+                self.store.config.reset(&msg.v);
+                self.apply_prefs();
+                self.restyle();
+                self.render_settings();
+            }
+            "outil-plus" | "outil-moins" | "outils-ordre" => {
+                let bar = &mut self.store.config.toolbar;
+                match msg.a.as_str() {
+                    "outil-plus" => bar.push(msg.v),
+                    "outil-moins" => bar.retain(|id| *id != msg.v),
+                    _ => *bar = msg.v.split(' ').map(String::from).collect(),
+                }
+                modules::clean_toolbar(bar);
+                self.restyle();
+                self.render_settings();
+            }
+            "moteur" => {
+                self.store.config.engine = msg.v;
+                self.restyle();
+                self.render_settings();
+            }
+            "moteur-modifier" => {
+                self.editing = msg.v;
+                self.render_settings();
+            }
+            "moteur-moins" => {
+                self.store.config.engines.retain(|e| e.id != msg.v);
+                self.restyle();
+                self.render_settings();
+            }
+            "moteurs-origine" => {
+                let engines = &mut self.store.config.engines;
+                let mut list = nav::builtin_engines();
+                engines.retain(|e| !list.iter().any(|b| b.id == e.id));
+                list.append(engines);
+                *engines = list;
+                self.restyle();
+                self.render_settings();
+            }
+            "moteur-garder" => match self.keep_engine(&msg.v) {
+                Ok(()) => {
+                    self.editing.clear();
+                    self.restyle();
+                    self.render_settings();
+                }
+                Err(error) => self.update_settings(&[("retour-moteur", error.into())]),
+            },
             "reessayer" => {
                 if let Some(url) = self.tab(from).and_then(|t| t.error.as_ref()).map(|e| e.0.clone()) {
                     self.go(from, &url);
@@ -1289,9 +1712,10 @@ impl App {
                 let private = self.current().is_none_or(|t| t.info.private);
                 self.omni = Omni {
                     items: nav::suggest(&self.store, &msg.v),
-                    _request: nav::suggest_url(&self.store.config, &msg.v)
-                        .filter(|_| !private)
-                        .and_then(|url| suggest::ask(&url, &msg.v)),
+                    _request: nav::suggest_url(&self.store.config, &msg.v).filter(|_| !private).and_then(|url| {
+                        let typed = msg.v.clone();
+                        net::get(&url, move |body| emit(Ev::Suggested(typed, nav::parse_suggest(&body))))
+                    }),
                     typed: msg.v,
                     page: (msg.a == "chercher").then_some(from),
                     place: (msg.x, msg.y + 5, msg.w),
@@ -1309,10 +1733,12 @@ impl App {
                 }
             }
             "suggestion" => {
-                let url = msg.v.parse().ok().and_then(|n: usize| self.omni.items.get(n)).map(|s| s.url.clone());
+                let item = msg.v.parse().ok().and_then(|n: usize| self.omni.items.get(n)).cloned();
                 self.close_popup();
-                if let Some(url) = url {
-                    self.go(from, &url);
+                match item {
+                    Some(item) if item.kind == "commande" => self.command(&item.url),
+                    Some(item) => self.go(from, &item.url),
+                    None => {}
                 }
             }
             "trouver" => {
@@ -1374,22 +1800,14 @@ impl App {
                 self.render_pages("bookmarks");
                 self.save_soon();
             }
-            "dl-stop" => {
-                if let Some((_, Some(callback))) = self.downloads.iter().find(|(d, _)| d.id == msg.id) {
-                    callback.cancel();
-                }
-            }
-            "dl-ouvrir" | "dl-dossier" => {
-                if let Some((item, _)) = self.downloads.iter().find(|(d, _)| d.id == msg.id) {
-                    open_path(&item.path, msg.a == "dl-dossier");
-                }
-            }
             "theme" => {
                 self.store.config.theme = msg.v;
+                self.theme_picked();
                 self.theme_changed();
             }
             "module" => {
                 modules::apply(&mut self.store.config, &msg.v);
+                self.theme_picked();
                 self.restyle();
                 self.render_settings();
             }
@@ -1401,7 +1819,7 @@ impl App {
             "theme-nom" => {
                 if !msg.v.trim().is_empty() {
                     self.store.config.editable_theme().name = msg.v;
-                    self.update_settings(&[("themes", view::theme_grid(&self.store.config))]);
+                    self.update_settings(&[("themes", settings::theme_grid(&self.store.config))]);
                     self.save_soon();
                 }
             }
@@ -1412,29 +1830,18 @@ impl App {
                 self.theme_changed();
             }
             "theme-import" => {
-                let theme = serde_json::from_str::<Theme>(&msg.v).ok().filter(Theme::is_valid);
-                let answer = if let Some(theme) = theme {
-                    self.store.config.add_theme(theme);
-                    self.theme_changed();
-                    "Thème importé."
+                let known = modules::receive(&mut self.store.config, &msg.v);
+                if known {
+                    self.theme_picked();
+                    self.restyle();
+                    self.render_settings();
+                }
+                let answer = if known {
+                    "Apparence importée."
                 } else {
                     "Texte non reconnu : il faut un nom et cinq couleurs au format #rrggbb."
                 };
                 self.update_settings(&[("retour", answer.into())]);
-            }
-            "fond" => {
-                let answer = match scheme::adopt_wallpaper(msg.v == "film") {
-                    Ok(video) => {
-                        self.store.config.wallpaper = true;
-                        self.store.config.wallpaper_video = video;
-                        self.store.config.wallpaper_version += 1;
-                        self.restyle();
-                        self.render_settings();
-                        return;
-                    }
-                    Err(error) => error,
-                };
-                self.update_settings(&[("retour-fond", view::esc(&answer))]);
             }
             "raccourci-plus" => {
                 let (url, name) = msg.v.split_once('\n').unwrap_or((&msg.v, ""));
@@ -1451,19 +1858,14 @@ impl App {
                 self.store.config.shortcuts.retain(|s| s.url != msg.v);
                 self.restyle();
             }
-            "importer" => {
-                let source = import::sources().into_iter().find(|s| s.id == msg.v);
-                self.import(source.ok_or("Profil introuvable.".into()).and_then(|s| import::read(&s)));
-            }
-            "import-fichier" => self.import(import::parse(&msg.v)),
             other => {
                 if let Some(key) = other.strip_prefix("couleur:") {
                     // Pas « editeur » : remplacer le champ fermerait le sélecteur de couleur ouvert.
                     if self.set_color(key, &msg.v) {
                         self.restyle();
                         self.update_settings(&[
-                            ("themes", view::theme_grid(&self.store.config)),
-                            ("perso", view::theme_owner(&self.store.config)),
+                            ("themes", settings::theme_grid(&self.store.config)),
+                            ("perso", settings::theme_owner(&self.store.config)),
                         ]);
                     }
                 } else if let Some(key) = other.strip_prefix("regler:") {
@@ -1473,7 +1875,7 @@ impl App {
                 } else {
                     if self.popup == Popup::Menu {
                         // Le menu disparaît : sans cela, le clavier resterait dans une vue cachée.
-                        self.focus_page();
+                        self.focus_page_view();
                     }
                     self.close_popup();
                     self.act(other);
@@ -1498,15 +1900,23 @@ impl App {
                 self.omni.selected = slot.checked_sub(1);
                 let shown = match self.omni.selected.map(|n| &self.omni.items[n]) {
                     Some(item) if item.kind == "web" => item.title.clone(),
-                    Some(item) if item.kind != "search" => item.url.clone(),
+                    Some(item) if !["search", "commande"].contains(&item.kind) => item.url.clone(),
                     _ => self.omni.typed.clone(),
                 };
                 run(self.top.browser.as_ref(), &format!("F.url({},true)", json(&shown)));
             }
             "entree" | "alt-entree" | "maj-entree" => {
-                let chosen = self.omni.selected.and_then(|n| self.omni.items.get(n)).map(|s| s.url.clone());
-                let url = chosen.unwrap_or_else(|| nav::resolve(&self.store.config, value));
+                let command = value.trim_start().starts_with('>');
+                let picked = self.omni.selected.or(command.then_some(0));
+                let chosen = picked.and_then(|n| self.omni.items.get(n)).cloned();
                 self.close_popup();
+                if command {
+                    return match chosen {
+                        Some(item) => self.command(&item.url),
+                        None => self.show_url(true),
+                    };
+                }
+                let url = chosen.map_or_else(|| nav::resolve(&self.store.config, value), |s| s.url);
                 if value.trim().is_empty() {
                 } else if key == "alt-entree" {
                     let private = self.current().is_some_and(|t| t.info.private);
@@ -1518,20 +1928,89 @@ impl App {
             "echap" => {
                 self.close_popup();
                 self.show_url(true);
-                self.focus_page();
+                self.focus_page_view();
             }
             _ => {}
         }
     }
 
-    fn import(&mut self, found: Result<import::Found, String>) {
-        let answer = found.map(|found| import::merge(&mut self.store, found)).map(|(marks, pages)| {
-            self.render_pages("bookmarks");
-            self.render_pages("history");
-            self.save_soon();
-            format!("Importé : {marks} favoris et {pages} pages d’historique. Ce qui était déjà là n’a pas été doublé.")
-        });
-        self.update_settings(&[("retour-import", view::esc(&answer.unwrap_or_else(|error| error)))]);
+    /// Commande tapée après « > » : la barre reprend l'adresse de la page.
+    fn command(&mut self, action: &str) {
+        self.show_url(true);
+        self.focus_page_view();
+        self.act(action);
+    }
+
+    fn patch_script(&self, id: u32, script: &str) {
+        if let Some(tab) = self.tabs.iter().find(|t| t.info.id == id) {
+            run_in_tab(tab, script);
+        }
+    }
+
+    /// Le thème choisi devient celui de son mode ; s'il contredit le système, le mode automatique s'arrête.
+    fn theme_picked(&mut self) {
+        let config = &mut self.store.config;
+        let dark = config.current_theme().is_dark();
+        *if dark { &mut config.theme_dark } else { &mut config.theme_light } = config.theme.clone();
+        config.auto_theme &= dark == self.dark;
+    }
+
+    fn follow_system(&mut self) {
+        let config = &mut self.store.config;
+        config.theme = if self.dark { &config.theme_dark } else { &config.theme_light }.clone();
+        self.restyle();
+        self.render_settings();
+    }
+
+    fn forget_site(&mut self, site: &str) {
+        use ContentSettingTypes as T;
+        self.store.config.sites.remove(site);
+        // Chromium garde aussi la réponse de son côté.
+        if let Some(context) = request_context_get_global_context() {
+            for kind in
+                [T::GEOLOCATION, T::NOTIFICATIONS, T::MEDIASTREAM_MIC, T::MEDIASTREAM_CAMERA, T::CLIPBOARD_READ_WRITE]
+            {
+                let url = site.into();
+                context.set_content_setting(Some(&url), Some(&url), kind, ContentSettingValues::DEFAULT);
+            }
+        }
+        self.save_soon();
+        self.render_settings();
+    }
+
+    fn keep_engine(&mut self, text: &str) -> Result<(), &'static str> {
+        let fields: Vec<&str> = text.split('\n').map(str::trim).collect();
+        let [id, name, key, url] = fields[..] else { return Err("Formulaire incomplet.") };
+        let config = &mut self.store.config;
+        if name.is_empty() {
+            return Err("Il manque le nom.");
+        }
+        if !nav::valid_engine(url) {
+            return Err("L’adresse doit commencer par https:// et contenir %s à la place de la recherche.");
+        }
+        let key = key.to_lowercase();
+        if key.contains(char::is_whitespace) || key.starts_with('>') {
+            return Err("Le mot-clé s’écrit sans espace.");
+        }
+        if !key.is_empty() && config.engines.iter().any(|e| e.key == key && e.id != id) {
+            return Err("Ce mot-clé sert déjà à un autre moteur.");
+        }
+        let engine = |id: String| Engine { id, name: name.into(), key: key.clone(), url: url.into() };
+        match config.engines.iter_mut().find(|e| e.id == id) {
+            Some(old) => *old = engine(id.into()),
+            None => {
+                let ids: Vec<String> =
+                    config.engines.iter().filter_map(|e| e.id.strip_prefix("perso-").map(Into::into)).collect();
+                let id = format!("perso-{}", crate::store::free_id(ids.iter().map(String::as_str)));
+                config.engines.push(engine(id));
+            }
+        }
+        Ok(())
+    }
+
+    fn relaunch(&mut self) {
+        RELAUNCH.store(true, Relaxed);
+        self.quit();
     }
 
     fn set_color(&mut self, key: &str, value: &str) -> bool {
@@ -1546,11 +2025,11 @@ impl App {
 
     fn theme_changed(&mut self) {
         self.restyle();
-        let shared = view::esc(&serde_json::to_string_pretty(self.store.config.current_theme()).unwrap_or_default());
+        let shared = view::esc(&modules::share(&self.store.config));
         self.update_settings(&[
-            ("themes", view::theme_grid(&self.store.config)),
-            ("editeur", view::theme_editor(&self.store.config)),
-            ("perso", view::theme_owner(&self.store.config)),
+            ("themes", settings::theme_grid(&self.store.config)),
+            ("editeur", settings::theme_editor(&self.store.config)),
+            ("perso", settings::theme_owner(&self.store.config)),
             ("partage", shared),
         ]);
     }
@@ -1562,29 +2041,65 @@ impl App {
         match key {
             "side_tabs" => config.side_tabs = on,
             "bookmarks_bar" => config.bookmarks_bar = on,
-            "home_button" => config.home_button = on,
             "native_frame" => config.native_frame = on,
-            "clock" => config.clock = on,
-            "search" => config.search = on,
             "web_suggest" => config.web_suggest = on,
-            "tiles" => config.tiles = on,
             "wallpaper" => config.wallpaper = on,
+            "wall_motion" => config.wall_motion = on,
+            "animations" => config.animations = on,
             "restore" => config.restore = on,
             "ask_download" => config.ask_download = on,
+            "prism" => config.prism = on,
+            "focus_block" => config.focus_block = on,
+            "block_trackers" => config.block_trackers = on,
+            "block_cookies" => config.block_cookies = on,
+            "do_not_track" => config.do_not_track = on,
+            "https_only" => config.https_only = on,
             "tab_style" => config.tab_style = value.into(),
             "font" => config.font = value.into(),
             "css" => config.css = value.into(),
             "engine" => config.engine = value.into(),
-            "custom_engine" => config.custom_engine = value.trim().into(),
             "home" => config.home = value.trim().into(),
+            "languages" => config.languages = value.trim().into(),
+            "focus_sites" => config.focus_sites = value.chars().take(10_000).collect(),
+            "wall_every" => config.wall_every = value.into(),
+            "wall_from" => config.wall_from = value.into(),
             "density" => config.density = number(2),
             "radius" => config.radius = number(20),
+            "border" => config.border = number(4),
+            "glass_blur" => config.glass_blur = number(40),
+            "glass_opacity" => config.glass_opacity = number(100),
             "font_size" => config.font_size = number(18).max(11),
             "wallpaper_dim" => config.wallpaper_dim = number(90),
+            "wall_blur" => config.wall_blur = number(60),
+            "wall_light" => config.wall_light = number(170).max(30),
             "sleep_minutes" => config.sleep_minutes = number(1440),
+            "theme_light" | "theme_dark" => {
+                let dark = key == "theme_dark";
+                *if dark { &mut config.theme_dark } else { &mut config.theme_light } = value.into();
+                if config.current_theme().is_dark() != dark {
+                    return self.save_soon();
+                }
+                config.theme = value.into();
+                return self.theme_changed();
+            }
+            "mode" => {
+                config.auto_theme = value == "auto";
+                config.theme = match value {
+                    "clair" => config.theme_light.clone(),
+                    "sombre" => config.theme_dark.clone(),
+                    _ if self.dark => config.theme_dark.clone(),
+                    _ => config.theme_light.clone(),
+                };
+                return self.theme_changed();
+            }
             _ => return,
         }
         self.restyle();
+        match key {
+            "block_cookies" | "do_not_track" => self.apply_prefs(),
+            "focus_block" | "focus_sites" => self.follow_focus(),
+            _ => {}
+        }
     }
 
     // ------------------------------------------------------------ sauvegarde
@@ -1592,20 +2107,19 @@ impl App {
     fn save_soon(&mut self) {
         if !self.saving {
             self.saving = true;
-            post_delayed_task(ThreadId::UI, Some(&mut Later::new(false)), 2_000);
+            later(Ev::Save, 2_000);
         }
     }
 
     fn save(&mut self) {
-        if self.leaving {
+        if self.leaving || self.frozen {
             return; // la session a été figée avant la fermeture des onglets
         }
-        let kept: Vec<&Tab> = self.tabs.iter().filter(|t| !t.info.private && !t.info.url.is_empty()).collect();
-        self.store.session.active = kept.iter().position(|t| t.info.id == self.active).unwrap_or(0);
-        self.store.session.tabs = kept
-            .iter()
-            .map(|t| Link { url: t.info.url.clone(), title: t.info.title.clone(), ..Link::default() })
-            .collect();
+        let kept = self.tabs.iter().filter(|t| !t.info.private && !t.info.url.is_empty());
+        let session = &mut self.store.session;
+        session.active = kept.into_iter().position(|t| t.info.id == self.active).unwrap_or(0);
+        (session.groups, session.spaces, session.space) = (self.groups.clone(), self.spaces.clone(), self.space);
+        self.store.session.tabs = self.saved_tabs();
         if let Err(error) = self.store.save() {
             eprintln!("Sauvegarde impossible dans {} : {error}", data_dir().display());
         }
@@ -1616,7 +2130,7 @@ impl Band {
     /// Onglet concerné (0 : quel que soit l'onglet).
     fn tab(&self) -> u32 {
         match self {
-            Band::Find(_) => 0,
+            Band::Find(_) | Band::Phase(..) => 0,
             Band::Permission(tab, ..) | Band::Media(tab, ..) | Band::Auth(tab, ..) => *tab,
         }
     }

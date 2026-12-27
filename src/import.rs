@@ -1,8 +1,13 @@
-//! Reprise des favoris et de l'historique d'un autre navigateur, sur demande seulement.
+//! Reprise des données d'un autre navigateur, sur demande seulement et après aperçu.
 //!
-//! Ni mots de passe ni cookies : ils sont chiffrés pour le navigateur d'origine, et Ferrox n'a pas de coffre.
+//! Depuis un profil, ni mots de passe ni cookies : ils y sont chiffrés pour le navigateur d'origine. Les mots de
+//! passe passent par le fichier CSV que ce navigateur sait exporter.
 
-use crate::store::{Link, Store, Visit, data_dir};
+use crate::{
+    archive, ext, nav,
+    store::{Engine, Link, Store, Visit, data_dir},
+    vault::{self, Login, Vault},
+};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::{
@@ -15,6 +20,73 @@ use std::{
 pub struct Found {
     pub bookmarks: Vec<Link>,
     pub history: HashMap<String, Visit>,
+    pub engines: Vec<Engine>,
+    pub logins: Vec<Login>,
+    /// Extensions du profil : nom et dossier décompressé.
+    pub extensions: Vec<(String, PathBuf)>,
+    /// Ce qui a été vu mais ne sera pas repris, et pourquoi.
+    pub notes: Vec<String>,
+}
+
+/// Catégories, dans l'ordre de l'aperçu.
+pub const PARTS: [(&str, &str); 5] = [
+    ("favoris", "Favoris"),
+    ("historique", "Pages d’historique"),
+    ("moteurs", "Moteurs de recherche"),
+    ("mots", "Mots de passe"),
+    ("extensions", "Extensions"),
+];
+
+/// Import lu, en attente de l'accord de l'utilisateur.
+pub struct Preview {
+    pub from: String,
+    pub found: Found,
+    /// Catégories choisies.
+    pub picked: Vec<&'static str>,
+}
+
+impl Preview {
+    pub fn new(from: String, found: Found) -> Self {
+        let mut preview = Self { from, found, picked: Vec::new() };
+        // Une extension peut tout lire : elle n'est jamais cochée d'avance.
+        let picked = PARTS.iter().map(|p| p.0).filter(|p| preview.found.count(p) > 0 && *p != "extensions");
+        preview.picked = picked.collect();
+        preview
+    }
+}
+
+impl Found {
+    pub fn count(&self, part: &str) -> usize {
+        match part {
+            "favoris" => self.bookmarks.len(),
+            "historique" => self.history.len(),
+            "moteurs" => self.engines.len(),
+            "mots" => self.logins.len(),
+            _ => self.extensions.len(),
+        }
+    }
+
+    /// Déjà présents dans Ferrox. Rien pour les mots de passe : le savoir demanderait d'ouvrir le coffre.
+    pub fn known(&self, part: &str, store: &Store) -> usize {
+        match part {
+            "favoris" => self.bookmarks.iter().filter(|b| store.is_bookmarked(&b.url)).count(),
+            "historique" => self.history.keys().filter(|url| store.history.contains_key(*url)).count(),
+            "moteurs" => self.engines.iter().filter(|e| store.config.engines.iter().any(|o| o.url == e.url)).count(),
+            _ => 0,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        PARTS.iter().all(|p| self.count(p.0) == 0)
+    }
+
+    pub fn add(&mut self, other: Found) {
+        self.bookmarks.extend(other.bookmarks);
+        self.history.extend(other.history);
+        self.engines.extend(other.engines);
+        self.logins.extend(other.logins);
+        self.notes.extend(other.notes);
+    }
 }
 
 pub struct Source {
@@ -94,8 +166,21 @@ pub fn read(source: &Source) -> Result<Found, String> {
             .map_err(|e| format!("Historique inaccessible : {e}"))
             .and_then(|_| visits(&copy).map_err(|e| format!("Historique illisible : {e}")));
         _ = fs::remove_file(&copy);
-        found.history = result?;
+        match result {
+            Ok(history) => found.history = history,
+            Err(error) => found.notes.push(error),
+        }
     }
+    let web = source.dir.join("Web Data");
+    if web.exists() {
+        let copy = data_dir().join("import-web.sqlite");
+        if fs::copy(&web, &copy).is_ok() {
+            found.engines = engines(&copy).unwrap_or_default();
+        }
+        _ = fs::remove_file(&copy);
+    }
+    found.extensions = extensions(&source.dir.join("Extensions"));
+    found.notes.push("Mots de passe et connexions aux sites : chiffrés pour l’autre navigateur. Exportez ses mots de passe en CSV, puis importez ce fichier.".into());
     Ok(found)
 }
 
@@ -131,12 +216,51 @@ fn visits(path: &Path) -> rusqlite::Result<HashMap<String, Visit>> {
     rows.filter(|row| row.as_ref().map_or(true, |(url, _)| is_web(url))).collect()
 }
 
+/// Moteur au format de Chrome (`{searchTerms}`), ramené à celui de Ferrox (`%s`).
+fn engine(name: &str, key: &str, url: &str) -> Option<Engine> {
+    let mut url = url.replace("{searchTerms}", "%s").replace("{google:baseURL}", "https://www.google.com/");
+    // Les autres paramètres entre accolades sont facultatifs.
+    while let Some(start) = url.find('{') {
+        let end = url[start..].find('}')? + start;
+        url.replace_range(start..=end, "");
+    }
+    let key = key.split('.').next().unwrap_or_default();
+    let id = format!("i-{}", nav::host(&url));
+    nav::valid_engine(&url).then(|| Engine { id, name: name.into(), key: key.into(), url })
+}
+
+fn engines(path: &Path) -> rusqlite::Result<Vec<Engine>> {
+    let base = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut query = base.prepare("SELECT short_name, keyword, url FROM keywords")?;
+    let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let rows: Vec<(String, String, String)> = rows.collect::<Result<_, _>>()?;
+    Ok(rows.iter().filter_map(|(name, key, url)| engine(name, key, url)).take(100).collect())
+}
+
+/// Extensions d'un profil : `Extensions/<identifiant>/<version>/manifest.json`.
+fn extensions(root: &Path) -> Vec<(String, PathBuf)> {
+    let folders = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let latest = folders(root)
+        .into_iter()
+        .filter_map(|dir| folders(&dir).into_iter().filter(|v| v.join("manifest.json").exists()).max());
+    let mut list: Vec<_> = latest.filter_map(|dir| Some((ext::describe(&dir).ok()?, dir))).collect();
+    list.sort();
+    list
+}
+
 /// Fichier choisi par l'utilisateur : favoris exportés (HTML, commun à tous les navigateurs)
-/// ou historique de Google Takeout (JSON).
+/// historique ou moteurs de Google Takeout (JSON), mots de passe (CSV).
 pub fn parse(content: &str) -> Result<Found, String> {
-    let found = if content.trim_start().starts_with(['{', '[']) { takeout(content) } else { netscape(content) };
-    if found.bookmarks.is_empty() && found.history.is_empty() {
-        return Err("Rien à importer dans ce fichier. Il faut un export de favoris (.html) ou l’historique Chrome de Google Takeout (.json).".into());
+    let found = if content.trim_start().starts_with(['{', '[']) {
+        takeout(content)
+    } else if let Some((logins, skipped)) = vault::parse_csv(content) {
+        let note = format!("{skipped} lignes ignorées : applications, notes ou entrées sans mot de passe.");
+        Found { logins, notes: if skipped > 0 { vec![note] } else { Vec::new() }, ..Found::default() }
+    } else {
+        netscape(content)
+    };
+    if found.is_empty() {
+        return Err("Rien à importer dans ce fichier. Il faut des favoris (.html), des mots de passe (.csv), ou une archive de Google Takeout (.zip, .json).".into());
     }
     Ok(found)
 }
@@ -144,6 +268,9 @@ pub fn parse(content: &str) -> Result<Found, String> {
 fn takeout(content: &str) -> Found {
     let mut found = Found::default();
     let root: Value = serde_json::from_str(content).unwrap_or_default();
+    for entry in root.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_array).flatten() {
+        found.engines.extend(engine(&text(entry, "short_name"), &text(entry, "keyword"), &text(entry, "url")));
+    }
     // Le nom de la liste dépend de la langue du compte : on reconnaît les entrées à leur forme.
     for entry in root.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_array).flatten() {
         let (url, Some(time)) = (text(entry, "url"), entry["time_usec"].as_u64()) else { continue };
@@ -195,8 +322,24 @@ fn unescape(text: &str) -> String {
     pairs.iter().fold(text.into(), |text: String, (from, to)| text.replace(from, to))
 }
 
+/// Archive (.zip) ou fichier simple, d'après son contenu.
+pub fn open(path: &Path, say: &dyn Fn(String)) -> Result<Found, String> {
+    let head = fs::File::open(path).and_then(|mut f| {
+        let mut head = [0; 2];
+        std::io::Read::read_exact(&mut f, &mut head).map(|()| head)
+    });
+    if head.map_err(|e| format!("Fichier illisible : {e}"))? == *b"PK" {
+        return archive::read_takeout(path, say);
+    }
+    if fs::metadata(path).map_or(0, |m| m.len()) > archive::MAX_FILE {
+        return Err("Fichier trop lourd.".into());
+    }
+    let content = fs::read(path).map_err(|e| format!("Fichier illisible : {e}"))?;
+    parse(&String::from_utf8_lossy(&content))
+}
+
 /// Ajoute sans doublon ; importer deux fois ne change rien. Rend le nombre de favoris et de pages ajoutés.
-pub fn merge(store: &mut Store, found: Found) -> (usize, usize) {
+fn merge(store: &mut Store, found: Found) -> (usize, usize) {
     let before = (store.bookmarks.len(), store.history.len());
     for link in found.bookmarks {
         if !store.is_bookmarked(&link.url) {
@@ -217,6 +360,67 @@ pub fn merge(store: &mut Store, found: Found) -> (usize, usize) {
     }
     store.trim_history();
     (store.bookmarks.len() - before.0, added.min(store.history.len()))
+}
+
+/// Range les catégories choisies et rend le compte rendu, une ligne par catégorie.
+pub fn apply(store: &mut Store, preview: Preview) -> Vec<String> {
+    let Preview { mut found, picked, .. } = preview;
+    let mut report = Vec::new();
+    let has = |part: &str| picked.contains(&part);
+    if !has("favoris") {
+        found.bookmarks.clear();
+    }
+    if !has("historique") {
+        found.history.clear();
+    }
+    let (engines, logins, extensions) =
+        (std::mem::take(&mut found.engines), std::mem::take(&mut found.logins), std::mem::take(&mut found.extensions));
+    let (wanted_marks, wanted_pages) = (found.bookmarks.len(), found.history.len());
+    let (marks, pages) = merge(store, found);
+    if has("favoris") {
+        report.push(format!("Favoris : {marks} ajoutés, {} déjà présents.", wanted_marks - marks));
+    }
+    if has("historique") {
+        report.push(format!(
+            "Historique : {pages} pages ajoutées, {} déjà présentes ou trop anciennes.",
+            wanted_pages.saturating_sub(pages)
+        ));
+    }
+    if has("moteurs") {
+        let before = store.config.engines.len();
+        for mut engine in engines {
+            let list = &mut store.config.engines;
+            if !list.iter().any(|e| e.url == engine.url || e.id == engine.id) {
+                if list.iter().any(|e| e.key.eq_ignore_ascii_case(&engine.key)) {
+                    engine.key.clear();
+                }
+                list.push(engine);
+            }
+        }
+        report.push(format!("Moteurs de recherche : {} ajoutés.", store.config.engines.len() - before));
+    }
+    if has("mots") {
+        report.push(match Vault::open().and_then(|mut vault| {
+            let total = logins.len();
+            let added = logins.into_iter().filter(|l| vault.add(l.clone())).count();
+            vault.save().map(|()| (added, total - added))
+        }) {
+            Ok((added, updated)) => format!("Mots de passe : {added} ajoutés, {updated} mis à jour. Supprimez maintenant le fichier CSV : il est en clair."),
+            Err(error) => format!("Mots de passe : rien n’a été repris. {error}"),
+        });
+    }
+    if has("extensions") {
+        for (name, path) in extensions {
+            report.push(match ext::install(&path) {
+                Ok(done) => {
+                    store.config.extensions.insert(done.dir, true);
+                    format!("Extension {name} : installée, active au prochain démarrage.")
+                }
+                Err(error) => format!("Extension {name} : {error}"),
+            });
+        }
+    }
+    report
 }
 
 #[cfg(test)]

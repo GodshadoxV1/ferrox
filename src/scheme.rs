@@ -75,11 +75,12 @@ wrap_scheme_handler_factory! {
             let path = path.split(['?', '#']).next().unwrap_or_default();
             Some(match path {
                 "api" => reply(receive(browser, request)),
-                "fond" => {
+                "fond" | "mini" | "son" => {
                     let range = text(&request.header_by_name(Some(&"Range".into())));
-                    Reply::new(Arc::new(Mutex::new(State::Todo(Box::new(move || wallpaper(&range))))))
+                    let (kind, id) = (path.to_owned(), url.split_once('?').map_or("", |p| p.1).to_owned());
+                    Reply::new(Arc::new(Mutex::new(State::Todo(Box::new(move || media(&kind, &id, &range))))))
                 }
-                "fond-debut" | "fond-suite" | "film-image" | "film-bloc" => {
+                "fond-debut" | "fond-suite" | "fond-mini" | "film-image" | "film-bloc" | "son-debut" => {
                     if !trusted(request) {
                         return Some(reply(Answer::status(403)));
                     }
@@ -185,6 +186,20 @@ fn converted() -> PathBuf {
     data_dir().join("fond.film")
 }
 
+fn thumbnail() -> PathBuf {
+    data_dir().join("fond.mini")
+}
+
+/// Fichier d'une bibliothèque. L'identifiant vient d'une page : des chiffres, rien d'autre.
+pub fn library(kind: &str, id: &str) -> Option<PathBuf> {
+    let number = !id.is_empty() && id.len() < 10 && id.bytes().all(|b| b.is_ascii_digit());
+    number.then(|| match kind {
+        "son" => data_dir().join("sons").join(id),
+        "mini" => data_dir().join("fonds").join(format!("{id}.mini")),
+        _ => data_dir().join("fonds").join(id),
+    })
+}
+
 fn receive_wallpaper(step: &str, url: &str, body: &[u8]) -> Result<Answer, String> {
     let disk = |e: std::io::Error| format!("Enregistrement impossible : {e}");
     let mut import = IMPORT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -192,7 +207,18 @@ fn receive_wallpaper(step: &str, url: &str, body: &[u8]) -> Result<Answer, Strin
         "fond-debut" => {
             film::mime(body).ok_or("Format non reconnu. Utilisez une image, un GIF ou une vidéo WebM, MP4 ou MOV.")?;
             *import = Import::default();
+            _ = std::fs::remove_file(thumbnail());
             std::fs::create_dir_all(data_dir()).and_then(|()| std::fs::write(received(), body)).map_err(disk)?;
+        }
+        "son-debut" => {
+            film::sound_mime(body).ok_or("Format non reconnu. Utilisez un fichier MP3, OGG, FLAC ou WAV.")?;
+            std::fs::create_dir_all(data_dir()).and_then(|()| std::fs::write(received(), body)).map_err(disk)?;
+        }
+        "fond-mini" => {
+            if film::mime(body).is_none_or(|m| !m.starts_with("image/")) || body.len() > 1 << 20 {
+                return Err("Vignette invalide.".into());
+            }
+            std::fs::write(thumbnail(), body).map_err(disk)?;
         }
         "fond-suite" => {
             let mut file = File::options().append(true).open(received()).map_err(disk)?;
@@ -240,26 +266,46 @@ fn receive_wallpaper(step: &str, url: &str, body: &[u8]) -> Result<Answer, Strin
     Ok(Answer::status(204))
 }
 
-/// Le fichier reçu (ou sa conversion) devient le fond d'écran. Rend vrai pour une vidéo.
-pub fn adopt_wallpaper(film: bool) -> Result<bool, String> {
+/// Range le fichier reçu (ou sa conversion) dans la bibliothèque, avec sa vignette. Rend vrai pour une vidéo.
+pub fn adopt_wallpaper(id: &str, film: bool) -> Result<bool, String> {
     let mut import = IMPORT.lock().unwrap_or_else(PoisonError::into_inner);
     let finished = import.webm.as_mut().map(Webm::finish).transpose();
     *import = Import::default();
     let path = if film { converted() } else { received() };
     let mime = film::file_mime(&path).ok_or("Import incomplet.")?;
+    let target = library("fond", id).ok_or("Numéro invalide.")?;
     finished
-        .and_then(|_| std::fs::rename(&path, data_dir().join("fond")))
+        .and_then(|_| std::fs::create_dir_all(target.parent().expect("dossier")))
+        .and_then(|()| std::fs::rename(&path, &target))
         .map_err(|e| format!("Enregistrement impossible : {e}"))?;
+    if let Some(mini) = library("mini", id) {
+        _ = std::fs::rename(thumbnail(), mini);
+    }
     if film {
         _ = std::fs::remove_file(received());
     }
     Ok(mime.starts_with("video/"))
 }
 
+pub fn adopt_sound(id: &str) -> Result<(), String> {
+    let target = library("son", id).ok_or("Numéro invalide.")?;
+    std::fs::create_dir_all(target.parent().expect("dossier"))
+        .and_then(|()| std::fs::rename(received(), &target))
+        .map_err(|e| format!("Enregistrement impossible : {e}"))
+}
+
 /// Une vidéo est demandée par plages d'octets : sans réponse 206, ni retour en arrière ni boucle fiable.
-fn wallpaper(range: &str) -> Answer {
-    let path = data_dir().join("fond");
-    let (Some(mime), Ok(file)) = (film::file_mime(&path), File::open(&path)) else { return Answer::status(404) };
+fn media(kind: &str, id: &str, range: &str) -> Answer {
+    let Some(mut path) = library(kind, id) else { return Answer::status(404) };
+    if kind == "mini" && !path.exists() {
+        // Fond repris d'une version sans vignettes. Une vidéo, elle, n'a rien à montrer dans une image.
+        path = library("fond", id).expect("vérifié");
+        if film::file_mime(&path).is_none_or(|m| m.starts_with("video/")) {
+            return Answer::status(404);
+        }
+    }
+    let mime = if kind == "son" { film::file_sound_mime(&path) } else { film::file_mime(&path) };
+    let (Some(mime), Ok(file)) = (mime, File::open(&path)) else { return Answer::status(404) };
     let total = file.metadata().map_or(0, |m| m.len());
     let mut answer = Answer { mime, headers: vec![("Accept-Ranges", "bytes".into())], ..Answer::status(200) };
     let mut size = total;
@@ -406,7 +452,7 @@ wrap_resource_handler! {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_range;
+    use super::{library, parse_range};
 
     #[test]
     fn ranges_stay_inside_the_file() {
@@ -414,5 +460,11 @@ mod tests {
         assert_eq!(parse_range("bytes=3-99", 10), Some((3, 9)));
         assert!(["", "bytes=10-", "bytes=5-2", "bytes=-3", "bytes=x-"].iter().all(|r| parse_range(r, 10).is_none()));
         assert_eq!(parse_range("bytes=0-", 0), None);
+    }
+
+    #[test]
+    fn library_ids_cannot_leave_their_folder() {
+        assert!(library("fond", "12").is_some_and(|p| p.ends_with("fonds/12")));
+        assert!(["", "../x", "1/2", "a", "1.mini"].iter().all(|id| library("fond", id).is_none()));
     }
 }

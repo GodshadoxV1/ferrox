@@ -2,10 +2,11 @@
 //! Tout texte venant du web (titres, adresses) passe par [`esc`].
 
 use crate::{
-    import::Source,
-    modules::{self, MODULES},
+    focus::Phase,
+    keys, modules,
     nav::{self, Suggestion},
-    store::{Config, Link, Store, Theme, luminance},
+    store::{Config, Fetched, Group, Link, Space, Store, luminance},
+    vault::Login,
 };
 use std::{fmt::Write, path::PathBuf};
 
@@ -36,7 +37,7 @@ pub fn esc(text: &str) -> String {
     })
 }
 
-fn icon(name: &str) -> String {
+pub fn icon(name: &str) -> String {
     let path = match name {
         "back" => "M10 3 5 8l5 5",
         "forward" => "m6 3 5 5-5 5",
@@ -69,6 +70,58 @@ fn icon(name: &str) -> String {
         "zoom" => "M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3",
         "exit" => "M6.500 3H3v10h3.500M10 5l3 3-3 3M13 8H6.500",
         "min" => "M3 8h10",
+        "lecture" => "M5 3v10l8-5z",
+        "pause" => "M5.5 3.5v9M10.5 3.5v9",
+        "stop" => "M4 4h8v8H4z",
+        "tasse" => "M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM11 7h1a1.500 1.500 0 0 1 0 3.500h-1M5.500 2v2M8.500 2v2",
+        "coche" => "m3.500 8.500 3 3 6-7",
+        "note" => {
+            "M6 12V3.500l7-1V11M6 12a1.700 1.500 0 1 1-3.400 0A1.700 1.500 0 0 1 6 12M13 11a1.700 1.500 0 1 1-3.400 0A1.700 1.500 0 0 1 13 11"
+        }
+        "cle" => "M10.500 2.500a3 3 0 1 1-2.300 5L3 12.500V14h2v-1.500h1.500V11H8l1.200-1.300M11 5.400v.1",
+        "crayon" => "M3 13l.7-3L11 2.700 13.300 5 6 12.300z",
+        "epingle" => "M6 2.500h4M6.500 2.500V7L4.500 9.500h7L9.500 7V2.500M8 9.500V14",
+        "copie" => "M5.500 5.500h8v8h-8zM3.500 10.500h-1v-8h8v1",
+        "couches" => "M8 2.500 14 5.500l-6 3-6-3zM2.500 8.500 8 11.300l5.500-2.800M2.500 11 8 13.800 13.500 11",
+        "puzzle" => "M6 3.500a1.500 1.500 0 0 1 3 0V5h3.500v3H11a1.500 1.500 0 0 0 0 3h1.500v2.500h-10V5H6z",
+        "bouclier" => "M8 2 3 4v4c0 3 2 5 5 6 3-1 5-3 5-6V4z",
+        "clavier" => "M2 4.500h12v7H2zM4.500 7v.1M7 7v.1M9.500 7v.1M12 7v.1M5 9.500h6",
+        "archive" => "M2.500 3h11v3h-11zM3.500 6v7h9V6M6.500 8.500h3",
+        "info" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 7.500v3.500M8 5v.1",
+        "cible" => "M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11M8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4",
+        "coeur" => {
+            "M8 13.500C2 9.500 2 6.500 3.200 4.800 4.600 3 7 3.300 8 5.300c1-2 3.400-2.300 4.800-.5C14 6.500 14 9.500 8 13.500"
+        }
+        "muet" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6.500l3 3M14 6.500l-3 3",
+        "son" => "M2.500 6v4H5l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M12.500 4a5.500 5.500 0 0 1 0 8",
+        "commande" => "m4 4.500 3.500 3.500L4 11.500M8.500 12h4",
+        "soleil" => {
+            "M8 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6M8 1.500v1M8 13.500v1M1.500 8h1M13.500 8h1M3.400 3.400l.7.7M11.900 11.900l.7.7M3.400 12.600l.7-.7M11.900 4.100l.7-.7"
+        }
+        "lune" => "M12.500 9.500A5 5 0 0 1 6.500 3.500a5.200 5.200 0 1 0 6 6",
+        "nuage" => "M5 12.500a3 3 0 0 1 0-6 3.800 3.800 0 0 1 7.200 1A2.500 2.500 0 0 1 12 12.500z",
+        "eclaircie" => {
+            "M6.500 13a2.300 2.300 0 0 1 0-4.600 3 3 0 0 1 5.600.8A1.900 1.900 0 0 1 12 13zM3.500 8.500a3 3 0 1 1 5-3M6 1v1M1.500 5.500h1M2.800 2.300l.7.7"
+        }
+        "pluie" => {
+            "M5 9.500a2.800 2.800 0 0 1 0-5.600 3.600 3.600 0 0 1 6.900 1A2.300 2.300 0 0 1 12 9.500zM5.500 11.500l-.7 2M8.300 11.500l-.7 2M11 11.500l-.7 2"
+        }
+        "neige" => {
+            "M5 9.500a2.800 2.800 0 0 1 0-5.600 3.600 3.600 0 0 1 6.900 1A2.300 2.300 0 0 1 12 9.500zM5 12v.1M8 13.500v.1M11 12v.1"
+        }
+        "orage" => {
+            "M5 9.500a2.800 2.800 0 0 1 0-5.600 3.600 3.600 0 0 1 6.900 1A2.300 2.300 0 0 1 12 9.500M8.500 8l-2 3h3l-2 3"
+        }
+        "brume" => {
+            "M2 5h8a1.800 1.800 0 1 0-1.700-2.300M2 8h10.500a1.800 1.800 0 1 1-1.700 2.400M2 11h5.500a1.500 1.500 0 1 1-1.400 2"
+        }
+        "vagues" => {
+            "M1.500 6c2-2 3.500-2 5 0s3.500 2 5 0c1-1.200 2-1.500 3-1.200M1.500 11c2-2 3.500-2 5 0s3.500 2 5 0c1-1.200 2-1.500 3-1.200"
+        }
+        "feu" => {
+            "M8 14c-2.800 0-4.500-1.800-4.500-4 0-2.800 2.500-3.500 2.500-7 3 1 3 4 3 4s1-.5 1-1.500c1.500 1.300 2.500 2.800 2.500 4.500 0 2.200-1.700 4-4.500 4"
+        }
+        "onde" => "M2 8h1.500L5 4l2.500 8L10 5.500 11.500 8H14",
         "max" => "M3.500 3.500h9v9h-9z",
         _ => "",
     };
@@ -76,13 +129,13 @@ fn icon(name: &str) -> String {
 }
 
 /// Bouton-icône avec libellé accessible.
-fn tool(action: &str, name: &str, label: &str, enabled: bool) -> String {
+pub fn tool(action: &str, name: &str, label: &str, enabled: bool) -> String {
     let disabled = if enabled { "" } else { " disabled" };
     let icon = icon(name);
     format!(r#"<button class="ico" data-a="{action}" title="{label}" aria-label="{label}"{disabled}>{icon}</button>"#)
 }
 
-fn letter(link: &Link) -> String {
+pub fn letter(link: &Link) -> String {
     let c = nav::host(&link.url).chars().next().unwrap_or('•').to_uppercase().to_string();
     format!(r#"<span class="lettre">{}</span>"#, esc(&c))
 }
@@ -99,7 +152,7 @@ pub fn css(config: &Config, custom: bool) -> String {
     format!(
         ":root{{--cadre:{};--barre:{};--champ:{};--texte:{};--accent:{};--sur-accent:{on_accent};\
          --police:{font}system-ui,'Segoe UI',sans-serif;--taille:{}px;--rayon:{}px;--h-onglets:{}px;--h-barre:{}px;\
-         --voile:{}%;--fond:{};--film:{};color-scheme:{}}}\n{}",
+         --voile:{}%;--flou-fond:{}px;--clarte:{}%;--fond:{};--bord:{}px;--verre-flou:{}px;--verre-part:{}%;color-scheme:{}}}\n{}",
         t.frame,
         t.bar,
         t.field,
@@ -110,9 +163,20 @@ pub fn css(config: &Config, custom: bool) -> String {
         tabs_h(config),
         bar_h(config),
         config.wallpaper_dim.min(90),
-        // Une vidéo passe par <video>, pas par le fond CSS.
-        if config.wallpaper_video { "none".into() } else { format!("url('/fond?{}')", config.wallpaper_version) },
-        config.wallpaper_version,
+        config.wall_blur.min(60),
+        config.wall_light.clamp(30, 170),
+        match config.current_wall() {
+            Some(wall) => format!(
+                "'{}{} {}'",
+                if wall.video { "video" } else { "image" },
+                if config.wall_motion { "" } else { " fixe" },
+                wall.id
+            ),
+            None => "none".into(),
+        },
+        config.border.min(4),
+        config.glass_blur.min(40),
+        config.glass_opacity.min(100),
         if t.is_dark() { "dark" } else { "light" },
         if custom { config.css.replace("</", "<\\/") } else { String::new() },
     )
@@ -123,8 +187,8 @@ pub fn classes(config: &Config, view: &str) -> String {
     for (on, class) in [
         (MAC && !config.native_frame, " mac"),
         (config.side_tabs, " vertical"),
-        (config.wallpaper, " fond"),
-        (config.wallpaper && config.wallpaper_video, " film"),
+        (config.current_wall().is_some(), " fond"),
+        (!config.animations, " calme"),
         (!["haut", "cote", "pop", "newtab"].contains(&view), " page"),
     ] {
         if on {
@@ -134,12 +198,15 @@ pub fn classes(config: &Config, view: &str) -> String {
     out
 }
 
-pub const PAGES: [(&str, &str); 6] = [
+pub const PAGES: [(&str, &str); 9] = [
     ("newtab", "Nouvel onglet"),
     ("settings", "Réglages"),
     ("history", "Historique"),
     ("bookmarks", "Favoris"),
     ("downloads", "Téléchargements"),
+    ("passwords", "Mots de passe"),
+    ("welcome", "Bienvenue"),
+    ("focus", "Concentration"),
     ("error", "Page indisponible"),
 ];
 
@@ -156,7 +223,9 @@ pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str) -> 
         "cote" => r#"<div id="colonne" class="colonne"></div>"#,
         "pop" => r#"<div id="pop"></div>"#,
         "newtab" => concat!(
-            r#"<div id="film"></div><main id="contenu" class="accueil"></main>"#,
+            r#"<div id="film"></div><main id="contenu" class="grille"></main><div id="outils-edition" class="edition-barre" hidden>"#,
+            r#"<span>Glissez pour déplacer, le coin pour agrandir. Clavier : flèches, puis Maj + flèches.</span>"#,
+            r#"<button class="btn" data-a="widgets-defaire">Annuler</button><button class="btn" id="edition-ajout">Ajouter…</button><button class="btn fort" id="edition-fin">Terminé</button></div>"#,
             r#"<aside id="panneau" class="panneau" aria-label="Personnaliser" inert></aside>"#,
             r#"<button id="tiroir" class="tiroir" aria-controls="panneau" aria-expanded="false" aria-label="Personnaliser cette page" title="Personnaliser cette page">"#,
             r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.500 3v10M13.500 8H6M9 5 6 8l3 3"/></svg></button>"#
@@ -167,9 +236,14 @@ pub fn shell(view: &str, css: &str, classes: &str, token: &str, nonce: &str) -> 
         "haut" | "cote" | "pop" => "Ferrox",
         _ => PAGES.iter().find(|p| p.0 == view)?.1,
     };
+    let extra = match view {
+        "newtab" => include_str!("../assets/accueil.js"),
+        "haut" => include_str!("../assets/ambiance.js"),
+        _ => "",
+    };
     Some(format!(
-        r#"<!doctype html><html lang="fr" class="{classes}" data-vue="{view}" data-jeton="{token}"><head><meta charset="utf-8"><title>{title}</title><style>{}{}</style><style id="theme">{css}</style></head><body>{body}<script nonce="{nonce}">{}</script></body></html>"#,
-        include_str!("../assets/style.css"),
+        r#"<!doctype html><html lang="fr" class="{classes}" data-vue="{view}" data-jeton="{token}"><head><meta charset="utf-8"><title>{title}</title><style>{}{}</style><style id="theme">{css}</style></head><body>{body}<script nonce="{nonce}">{}{extra}</script></body></html>"#,
+        concat!(include_str!("../assets/style.css"), include_str!("../assets/accueil.css")),
         include_str!("../assets/modules.css"),
         include_str!("../assets/pont.js"),
     ))
@@ -188,6 +262,11 @@ pub struct TabInfo {
     pub forward: bool,
     pub private: bool,
     pub asleep: bool,
+    pub pinned: bool,
+    pub muted: bool,
+    /// Groupe d'onglets, 0 pour aucun.
+    pub group: u32,
+    pub space: u32,
 }
 
 impl TabInfo {
@@ -205,7 +284,7 @@ impl TabInfo {
     }
 }
 
-fn tab(t: &TabInfo, active: u32) -> String {
+fn tab(t: &TabInfo, active: u32, color: &str) -> String {
     let mark = if t.loading {
         r#"<span class="charge"></span>"#.into()
     } else if t.private {
@@ -219,14 +298,90 @@ fn tab(t: &TabInfo, active: u32) -> String {
         // L'image recouvre le globe ; si elle échoue, il reste visible.
         format!(r#"<span class="fav">{}{image}</span>"#, if t.icon.is_empty() { icon("url") } else { String::new() })
     };
+    let mut class = String::new();
+    for (on, name) in
+        [(t.id == active, " actif"), (t.asleep, " dort"), (t.pinned, " epingle"), (!color.is_empty(), " groupe-de")]
+    {
+        if on {
+            class += name;
+        }
+    }
+    let muted = if t.muted {
+        format!(r#"<span class="muet" title="Son coupé">{}</span>"#, icon("muet"))
+    } else {
+        String::new()
+    };
+    let close = if t.pinned {
+        String::new()
+    } else {
+        format!(
+            r#"<button class="x" data-a="fermer" data-id="{}" aria-label="Fermer l’onglet">{}</button>"#,
+            t.id,
+            icon("x")
+        )
+    };
+    let middle = if t.pinned { "" } else { r#" data-m="fermer""# };
+    let style = if color.is_empty() { String::new() } else { format!(r#" style="--groupe:{color}""#) };
     format!(
-        r#"<div class="onglet{}{}" role="tab" aria-selected="{}" tabindex="0" draggable="true" data-glisse data-a="onglet" data-m="fermer" data-id="{id}" title="{label}">{mark}<span class="titre coupe">{label}</span><button class="x" data-a="fermer" data-id="{id}" aria-label="Fermer l’onglet">{}</button></div>"#,
-        if t.id == active { " actif" } else { "" },
-        if t.asleep { " dort" } else { "" },
+        r#"<div class="onglet{class}"{style} role="tab" aria-selected="{}" tabindex="0" draggable="true" data-glisse data-a="onglet"{middle} data-d="menu-onglet" data-id="{id}" title="{label}">{mark}{muted}<span class="titre coupe">{label}</span>{close}</div>"#,
         t.id == active,
-        icon("x"),
         id = t.id,
         label = esc(t.label()),
+    )
+}
+
+/// Couleurs de groupe : `Group::color` est un rang dans cette liste, jamais du CSS venu d'ailleurs.
+pub const GROUP_COLORS: [(&str, &str); 6] = [
+    ("#e5663f", "Orange"),
+    ("#3b8ff0", "Bleu"),
+    ("#46a758", "Vert"),
+    ("#d6409f", "Rose"),
+    ("#8b7cf6", "Violet"),
+    ("#d9a514", "Jaune"),
+];
+
+pub fn group_color(group: &Group) -> &'static str {
+    GROUP_COLORS.iter().find(|c| c.0 == group.color).unwrap_or(&GROUP_COLORS[0]).0
+}
+
+/// Les onglets, chacun précédé au besoin de l'étiquette de son groupe. Un groupe replié ne montre qu'elle,
+/// et l'onglet affiché s'il en fait partie.
+fn tab_list(tabs: &[&TabInfo], groups: &[Group], active: u32) -> String {
+    let mut out = String::new();
+    let mut last = 0;
+    for t in tabs {
+        let group = groups.iter().find(|g| g.id == t.group);
+        if let Some(group) = group.filter(|_| t.group != last) {
+            let count = tabs.iter().filter(|o| o.group == group.id).count();
+            let name = if group.name.is_empty() { "Groupe" } else { &group.name };
+            _ = write!(
+                out,
+                r#"<button class="etiquette" style="--groupe:{}" data-a="groupe-plie" data-d="menu-groupe" data-id="{}" aria-expanded="{}" title="Clic : plier ou déplier. Clic droit : modifier.">{}{}</button>"#,
+                group_color(group),
+                group.id,
+                !group.folded,
+                esc(name),
+                if group.folded { format!(" · {count}") } else { String::new() },
+            );
+        }
+        last = t.group;
+        if group.is_none_or(|g| !g.folded || t.id == active) {
+            out += &tab(t, active, group.map_or("", group_color));
+        }
+    }
+    out
+}
+
+/// Bouton de l'espace courant ; absent tant qu'il n'y en a qu'un.
+fn space_button(spaces: &[Space], current: u32) -> String {
+    if spaces.is_empty() {
+        return String::new();
+    }
+    let name = spaces.iter().find(|s| s.id == current).map_or("Principal", |s| &s.name);
+    format!(
+        r#"<button class="espace" data-a="menu-espaces" title="Changer d’espace de travail">{}<span class="coupe">{}</span></button>"#,
+        icon("couches"),
+        esc(name)
     )
 }
 
@@ -245,33 +400,91 @@ fn window_buttons(config: &Config) -> String {
     )
 }
 
-pub fn tab_row(config: &Config, tabs: &[&TabInfo], active: u32) -> String {
+pub fn tab_row(
+    config: &Config,
+    tabs: &[&TabInfo],
+    active: u32,
+    groups: &[Group],
+    spaces: &[Space],
+    space: u32,
+) -> String {
     if config.side_tabs {
         return String::new();
     }
-    let list: String = tabs.iter().map(|t| tab(t, active)).collect();
     format!(
-        r#"<div class="onglets" role="tablist">{list}</div>{}<span class="vide"></span>{}"#,
+        r#"{}<div class="onglets" role="tablist">{}</div>{}<span class="vide"></span>{}"#,
+        space_button(spaces, space),
+        tab_list(tabs, groups, active),
         tool("nouveau", "plus", "Nouvel onglet", true),
         window_buttons(config)
     )
 }
 
-pub fn tab_column(tabs: &[&TabInfo], active: u32) -> String {
-    let list: String = tabs.iter().map(|t| tab(t, active)).collect();
-    format!(r#"{list}<button class="neuf" data-a="nouveau">{}Nouvel onglet</button>"#, icon("plus"))
+pub fn tab_column(tabs: &[&TabInfo], active: u32, groups: &[Group], spaces: &[Space], space: u32) -> String {
+    format!(
+        r#"{}{}<button class="neuf" data-a="nouveau">{}Nouvel onglet</button>"#,
+        space_button(spaces, space),
+        tab_list(tabs, groups, active),
+        icon("plus")
+    )
 }
 
-pub fn nav_buttons(config: &Config, t: &TabInfo) -> String {
-    let mut out = tool("precedent", "back", "Page précédente", t.back);
-    out += &tool("suivant", "forward", "Page suivante", t.forward);
-    out += &if t.loading {
-        tool("arreter", "x", "Arrêter le chargement", true)
-    } else {
-        tool("recharger", "reload", "Recharger", true)
-    };
-    if config.home_button {
-        out += &tool("accueil", "home", "Page d’accueil", true);
+/// Boutons proposés pour la barre d'outils : action, icône, libellé.
+pub const TOOLS: [(&str, &str, &str); 18] = [
+    ("precedent", "back", "Page précédente"),
+    ("suivant", "forward", "Page suivante"),
+    ("recharger", "reload", "Recharger"),
+    ("accueil", "home", "Page d’accueil"),
+    ("page:downloads", "down", "Téléchargements"),
+    ("ambiance", "note", "Ambiance sonore"),
+    ("page:passwords", "cle", "Mots de passe"),
+    ("page:history", "history", "Historique"),
+    ("page:bookmarks", "star", "Favoris"),
+    ("page:settings", "gear", "Réglages"),
+    ("prive", "mask", "Nouvel onglet privé"),
+    ("clair-sombre", "lune", "Clair ou sombre"),
+    ("travail", "cible", "Séance de travail"),
+    ("bande-trouver", "find", "Rechercher dans la page"),
+    ("dupliquer", "copie", "Dupliquer l’onglet"),
+    ("onglets-cote", "module", "Onglets en haut ou sur le côté"),
+    ("imprimer", "print", "Imprimer"),
+    ("menu", "menu", "Menu"),
+];
+
+/// Ce que la barre d'outils montre de l'état du moment.
+#[derive(Default)]
+pub struct Bar {
+    /// Avancement moyen des téléchargements en cours.
+    pub progress: Option<i32>,
+    pub playing: bool,
+    pub working: bool,
+}
+
+/// `before` : la partie à gauche de l'adresse, sinon celle de droite.
+pub fn toolbar(config: &Config, t: &TabInfo, bar: &Bar, before: bool) -> String {
+    let at = config.toolbar.iter().position(|b| b == "adresse").unwrap_or(0);
+    let list = if before { &config.toolbar[..at] } else { &config.toolbar[at..] };
+    let mut out = String::new();
+    for id in list {
+        let Some(&(action, name, label)) = TOOLS.iter().find(|b| b.0 == id) else { continue };
+        out += &match action {
+            "precedent" => tool(action, name, label, t.back),
+            "suivant" => tool(action, name, label, t.forward),
+            "recharger" if t.loading => tool("arreter", "x", "Arrêter le chargement", true),
+            "ambiance" if bar.playing => {
+                tool(action, name, "Arrêter l’ambiance", true).replace("class=\"ico\"", "class=\"ico vif\"")
+            }
+            "travail" if bar.working => {
+                tool(action, name, "Séance en cours", true).replace("class=\"ico\"", "class=\"ico vif\"")
+            }
+            _ => tool(action, name, label, true),
+        };
+        if let Some(percent) = bar.progress.filter(|_| action == "page:downloads") {
+            _ = write!(out, r#"<span class="pastille">{percent} %</span>"#);
+        }
+    }
+    if !before && config.side_tabs {
+        out += &window_buttons(config);
     }
     out
 }
@@ -293,22 +506,6 @@ pub fn star(on: bool) -> String {
     let label = if on { "Retirer des favoris" } else { "Ajouter aux favoris" };
     let button = tool("favori", "star", label, true);
     if on { button.replace("class=\"ico\"", "class=\"ico plein\"") } else { button }
-}
-
-pub fn tools(config: &Config, progress: Option<i32>) -> String {
-    let mut out = String::new();
-    if let Some(percent) = progress {
-        out += &tool("page:downloads", "down", "Téléchargements", true);
-        if percent < 100 {
-            _ = write!(out, r#"<span class="pastille">{percent} %</span>"#);
-        }
-    }
-    out += &tool("page:history", "history", "Historique", true);
-    out += &tool("menu", "menu", "Menu", true);
-    if config.side_tabs {
-        out += &window_buttons(config);
-    }
-    out
 }
 
 /// La barre montre les favoris sans dossier ; sans aucun, elle ne prend pas de place.
@@ -357,10 +554,21 @@ pub fn auth_band(host: &str) -> String {
     )
 }
 
+pub fn phase_band(phase: Phase, next: Option<Phase>) -> String {
+    let buttons = match next {
+        Some(next) => format!(
+            r#"<button class="btn" data-a="bande-non">Plus tard</button><button class="btn fort" data-a="bande-oui">Commencer : {}</button>"#,
+            next.name()
+        ),
+        None => r#"<button class="btn fort" data-a="bande-non">OK</button>"#.into(),
+    };
+    format!(r#"<p class="coupe"><b>{}</b> : terminé.</p>{buttons}"#, phase.name())
+}
+
 pub fn suggestions(items: &[Suggestion], selected: Option<usize>) -> String {
     items.iter().enumerate().fold(String::new(), |mut out, (n, s)| {
         let class = if selected == Some(n) { "ligne actif" } else { "ligne" };
-        let address = if ["search", "url", "web"].contains(&s.kind) { String::new() } else { esc(nav::short(&s.url)) };
+        let address = if ["search", "url", "web", "commande"].contains(&s.kind) { String::new() } else { esc(nav::short(&s.url)) };
         _ = write!(
             out,
             r#"<button id="s{n}" class="{class}" data-a="suggestion" data-v="{n}">{}<span class="titre coupe">{}</span><span class="adresse coupe">{address}</span></button>"#,
@@ -371,108 +579,201 @@ pub fn suggestions(items: &[Suggestion], selected: Option<usize>) -> String {
     })
 }
 
+/// Contenu d'un menu et sa hauteur.
+#[derive(Default)]
+pub struct Menu {
+    pub html: String,
+    pub height: i32,
+}
+
+impl Menu {
+    fn new() -> Self {
+        Self { html: String::new(), height: 12 }
+    }
+
+    fn sep(&mut self) {
+        self.html += r#"<div class="sep"></div>"#;
+        self.height += 11;
+    }
+
+    /// `extra` : attributs de la ligne, déjà échappés.
+    fn row(&mut self, action: &str, image: &str, label: &str, extra: &str, keys: &str) {
+        _ = write!(
+            self.html,
+            r#"<button class="ligne" data-a="{action}" {extra}>{}<span class="coupe">{}</span><kbd>{keys}</kbd></button>"#,
+            icon(image),
+            esc(label),
+        );
+        self.height += ROW_H;
+    }
+
+    fn field(&mut self, input: &str, id: u32, value: &str, hint: &str) {
+        _ = write!(
+            self.html,
+            r#"<input class="champ" data-i="{input}" data-id="{id}" data-touches="menu-touche" value="{}" placeholder="{hint}" aria-label="{hint}" maxlength="40" autocomplete="off">"#,
+            esc(value)
+        );
+        self.height += 42;
+    }
+}
+
 /// `closed` : un onglet fermé peut être rouvert.
-pub fn menu(closed: bool) -> (String, i32) {
-    let key = |keys: &str| if MAC { keys.replace("Ctrl+", "⌘").replace("Maj+", "⇧") } else { keys.into() };
-    let mut height = 12;
-    let mut out = String::new();
-    for (action, name, label, keys) in [
-        ("nouveau", "plus", "Nouvel onglet", "Ctrl+T"),
-        ("prive", "mask", "Nouvel onglet privé", "Ctrl+Maj+N"),
-        ("rouvrir", "history", "Rouvrir l’onglet fermé", "Ctrl+Maj+T"),
-        ("", "", "", ""),
-        ("page:history", "history", "Historique", "Ctrl+H"),
-        ("page:bookmarks", "star", "Favoris", "Ctrl+Maj+O"),
-        ("page:downloads", "down", "Téléchargements", "Ctrl+J"),
-        ("", "", "", ""),
-        ("bande-trouver", "find", "Rechercher dans la page", "Ctrl+F"),
-        ("imprimer", "print", "Imprimer", "Ctrl+P"),
-        ("zoom-plus", "zoom", "Agrandir la page", "Ctrl++"),
-        ("zoom-moins", "zoom", "Réduire la page", "Ctrl+-"),
-        ("outils-dev", "code", "Outils de développement", "F12"),
-        ("", "", "", ""),
-        ("page:settings", "gear", "Réglages et thèmes", "Ctrl+,"),
-        ("quitter", "exit", "Quitter", "Ctrl+Q"),
+pub fn menu(config: &Config, closed: bool) -> Menu {
+    let mut menu = Menu::new();
+    for (action, name, label) in [
+        ("nouveau", "plus", "Nouvel onglet"),
+        ("prive", "mask", "Nouvel onglet privé"),
+        ("rouvrir", "history", "Rouvrir l’onglet fermé"),
+        ("menu-espaces", "couches", "Espaces de travail…"),
+        ("", "", ""),
+        ("page:history", "history", "Historique"),
+        ("page:bookmarks", "star", "Favoris"),
+        ("page:downloads", "down", "Téléchargements"),
+        ("page:passwords", "cle", "Mots de passe"),
+        ("", "", ""),
+        ("bande-trouver", "find", "Rechercher dans la page"),
+        ("imprimer", "print", "Imprimer"),
+        ("zoom-plus", "zoom", "Agrandir la page"),
+        ("zoom-moins", "zoom", "Réduire la page"),
+        ("outils-dev", "code", "Outils de développement"),
+        ("", "", ""),
+        ("page:settings", "gear", "Réglages et thèmes"),
+        ("quitter", "exit", "Quitter"),
     ] {
         if action.is_empty() {
-            out += r#"<div class="sep"></div>"#;
-            height += 11;
+            menu.sep();
         } else {
-            _ = write!(
-                out,
-                r#"<button class="ligne" data-a="{action}"{}>{}<span>{label}</span><kbd>{}</kbd></button>"#,
-                if action == "rouvrir" && !closed { " disabled" } else { "" },
-                icon(name),
-                key(keys)
-            );
-            height += ROW_H;
+            let off = if action == "rouvrir" && !closed { "disabled" } else { "" };
+            menu.row(action, name, label, off, &keys::label(config, action));
         }
     }
-    (out, height)
+    menu
+}
+
+/// Menu d'un onglet (clic droit).
+pub fn tab_menu(t: &TabInfo, groups: &[Group], spaces: &[Space]) -> Menu {
+    let mut menu = Menu::new();
+    let id = format!(r#"data-id="{}""#, t.id);
+    menu.row("onglet-epingle", "epingle", if t.pinned { "Détacher" } else { "Épingler" }, &id, "");
+    menu.row("onglet-double", "copie", "Dupliquer", &id, "");
+    menu.row(
+        "onglet-muet",
+        if t.muted { "son" } else { "muet" },
+        if t.muted { "Rendre le son" } else { "Couper le son" },
+        &id,
+        "",
+    );
+    menu.row("onglet-veille", "lune", "Mettre en veille", &id, "");
+    menu.sep();
+    let mut to = |action: &str, image: &str, label: &str, target: u32| {
+        menu.row(action, image, label, &format!(r#"{id} data-v="{target}""#), "");
+    };
+    if t.group != 0 {
+        to("onglet-groupe", "x", "Retirer du groupe", 0);
+    }
+    for group in groups.iter().filter(|g| g.id != t.group).take(6) {
+        to(
+            "onglet-groupe",
+            "module",
+            &format!("Vers « {} »", if group.name.is_empty() { "Groupe" } else { &group.name }),
+            group.id,
+        );
+    }
+    menu.row("onglet-groupe-neuf", "plus", "Nouveau groupe", &id, "");
+    if !spaces.is_empty() {
+        menu.sep();
+        for (space, name) in space_names(spaces).filter(|s| s.0 != t.space).take(6) {
+            menu.row(
+                "onglet-espace",
+                "couches",
+                &format!("Vers l’espace « {name} »"),
+                &format!(r#"{id} data-v="{space}""#),
+                "",
+            );
+        }
+    }
+    menu.sep();
+    menu.row("onglet-autres", "x", "Fermer les autres onglets", &id, "");
+    menu.row("fermer", "x", "Fermer", &id, "");
+    menu
+}
+
+pub fn group_menu(group: &Group) -> Menu {
+    let mut menu = Menu::new();
+    menu.field("groupe-nom", group.id, &group.name, "Nom du groupe");
+    menu.html += r#"<div class="accents petits">"#;
+    for (color, name) in GROUP_COLORS {
+        _ = write!(
+            menu.html,
+            r#"<button data-a="groupe-couleur" data-id="{}" data-v="{color}" style="background:{color}" aria-label="{name}" aria-pressed="{}"></button>"#,
+            group.id,
+            group.color == color
+        );
+    }
+    menu.html += "</div>";
+    menu.height += 40;
+    let id = format!(r#"data-id="{}""#, group.id);
+    menu.row("groupe-defaire", "module", "Dégrouper", &id, "");
+    menu.row("groupe-fermer", "x", "Fermer le groupe", &id, "");
+    menu
+}
+
+/// Comptes d'un même site, au choix.
+pub fn login_menu(list: &[Login]) -> String {
+    let mut menu = Menu::new();
+    for login in list.iter().take(12) {
+        menu.row("remplir-compte", "cle", &login.user, &format!(r#"data-id="{}""#, login.id), "");
+    }
+    menu.html
+}
+
+fn space_names(spaces: &[Space]) -> impl Iterator<Item = (u32, &str)> {
+    std::iter::once((0, "Principal")).chain(spaces.iter().map(|s| (s.id, s.name.as_str())))
+}
+
+pub fn space_menu(spaces: &[Space], current: u32) -> Menu {
+    let mut menu = Menu::new();
+    for (id, name) in space_names(spaces) {
+        menu.row("espace", if id == current { "coche" } else { "couches" }, name, &format!(r#"data-id="{id}""#), "");
+    }
+    menu.sep();
+    if let Some(space) = spaces.iter().find(|s| s.id == current) {
+        menu.field("espace-nom", space.id, &space.name, "Nom de l’espace");
+        menu.row(
+            "espace-moins",
+            "x",
+            "Supprimer cet espace, garder ses onglets",
+            &format!(r#"data-id="{}""#, space.id),
+            "",
+        );
+    }
+    menu.row("espace-plus", "plus", "Nouvel espace", "", "");
+    menu
 }
 
 // ---------------------------------------------------------------- pages internes
 
-pub fn newtab(store: &Store, private: bool) -> String {
-    let config = &store.config;
-    let mut out = String::new();
-    if private {
-        out += r#"<div class="horloge"><h1>Onglet privé</h1><p>L’historique et les cookies de cet onglet ne sont pas conservés.<br>Votre fournisseur d’accès et les sites visités voient toujours votre navigation.</p></div>"#;
-    } else if config.clock {
-        out += r#"<div class="horloge"><div id="heure"></div><div id="date"></div></div>"#;
-    }
-    if config.search {
-        _ = write!(
-            out,
-            r#"<div class="chercher"><label class="recherche"><input id="chercher" spellcheck="false" data-i="{}" data-touches="aller" placeholder="Rechercher avec {}" aria-label="Rechercher" autocomplete="off"><button class="ico" data-a="aller" data-lit="chercher" aria-label="Rechercher" title="Rechercher">{}</button></label><div id="propositions"></div></div>"#,
-            if private { "" } else { "chercher" },
-            esc(nav::engine(config).0),
-            icon("search"),
-        );
-    }
-    if config.tiles && !private {
-        out += &tiles(config);
-    }
-    out
-}
-
-fn tiles(config: &Config) -> String {
-    let mut out = String::from(r#"<div class="raccourcis">"#);
-    for link in &config.shortcuts {
-        let (url, name) = (esc(&link.url), esc(&link.title));
-        // Icône demandée au site lui-même ; sans réponse, l'initiale reste.
-        let site = link.url.split('/').take(3).collect::<Vec<_>>().join("/");
-        _ = write!(
-            out,
-            r#"<div class="raccourci"><button data-a="ouvrir-ici" data-m="ouvrir-fond" data-v="{url}" title="{url}"><span class="logo">{}<img src="{}/favicon.ico" alt="" referrerpolicy="no-referrer" draggable="false"></span><span class="coupe">{name}</span></button><button class="x" data-a="raccourci-moins" data-v="{url}" aria-label="Retirer {name}" title="Retirer">{}</button></div>"#,
-            letter(link),
-            esc(&site),
-            icon("x"),
-        );
-    }
-    _ = write!(
-        out,
-        r#"<button class="raccourci plus" popovertarget="ajout" aria-label="Ajouter un raccourci" title="Ajouter un raccourci">{}</button></div><form id="ajout" class="carte" popover><h2>Nouveau raccourci</h2><input id="ajout-url" class="champ" autofocus placeholder="Adresse, par exemple youtube.com" aria-label="Adresse" autocomplete="off" spellcheck="false"><input id="ajout-nom" class="champ" maxlength="40" placeholder="Nom (facultatif)" aria-label="Nom" autocomplete="off"><button class="btn fort" data-a="raccourci-plus" data-lit="ajout-url ajout-nom">Ajouter</button></form>"#,
-        icon("plus"),
-    );
-    out
-}
-
-pub fn error(url: &str, reason: &str) -> String {
+/// `plain` : le site n'a peut-être pas de version chiffrée, proposer l'autre.
+pub fn error(url: &str, reason: &str, plain: bool) -> String {
+    let more = if plain {
+        r#" <button class="btn" data-a="sans-chiffrement">Continuer sans chiffrement</button><p style="margin-top:16px">Sans chiffrement, le réseau que vous utilisez peut lire et modifier cette page.</p>"#
+    } else {
+        ""
+    };
     format!(
-        r#"<h1>Impossible d’ouvrir cette page</h1><p style="user-select:text">{}</p><p style="margin:14px 0 24px">Vérifiez l’adresse et votre connexion, puis réessayez.<br>Détail technique : {}</p><button class="btn fort" data-a="reessayer">Réessayer</button>"#,
+        r#"<h1>Impossible d’ouvrir cette page</h1><p style="user-select:text">{}</p><p style="margin:14px 0 24px">Vérifiez l’adresse et votre connexion, puis réessayez.<br>Détail technique : {}</p><button class="btn fort" data-a="reessayer">Réessayer</button>{more}"#,
         esc(url),
         esc(reason),
     )
 }
 
-const BRAND: &str =
+pub const BRAND: &str =
     concat!(r#"<header class="marque"><b>Ferrox</b><span>v"#, env!("CARGO_PKG_VERSION"), "</span></header>");
 
 /// En-tête commun : nom, puis pages internes en onglets. Le titre reste pour les lecteurs d'écran.
-fn page_head(here: &str) -> String {
+pub fn page_head(here: &str) -> String {
     let title = PAGES.iter().find(|p| p.0 == here).map_or("", |p| p.1);
-    let links: String = PAGES[1..5]
+    let links: String = PAGES[1..6]
         .iter()
         .map(|(id, name)| {
             let class = if *id == here { r#" class="ici" aria-current="page""# } else { "" };
@@ -541,416 +842,166 @@ pub fn bookmarks(store: &Store) -> String {
     format!(r#"{}<div class="liste">{}</div>"#, page_head("bookmarks"), if list.is_empty() { empty } else { &list })
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum DlState {
+    #[default]
     Running,
+    Paused,
     Done,
     Failed,
 }
 
-#[derive(Clone)]
+/// Téléchargement de cette session, fait par Ferrox ou par Prism.
+#[derive(Clone, Debug, Default)]
 pub struct Download {
     pub id: u32,
+    /// Numéro chez Prism ; vide pour un téléchargement de Ferrox.
+    pub prism: String,
+    pub url: String,
     pub path: PathBuf,
-    pub percent: i32,
     pub received: i64,
     pub total: i64,
+    /// Octets par seconde.
+    pub speed: i64,
     pub state: DlState,
+    pub error: String,
 }
 
-fn size(bytes: i64) -> String {
-    let mo = bytes as f64 / 1e6;
-    if mo >= 1000.0 { format!("{:.2} Go", mo / 1000.0) } else { format!("{mo:.1} Mo") }.replace('.', ",")
-}
-
-pub fn downloads(list: &[Download]) -> String {
-    let mut out = format!(r#"{}<div class="liste">"#, page_head("downloads"));
-    if list.is_empty() {
-        out += "<p>Aucun téléchargement depuis l’ouverture de Ferrox.</p>";
+impl Download {
+    pub fn percent(&self) -> i32 {
+        if self.total > 0 { (self.received.clamp(0, self.total) * 100 / self.total) as i32 } else { 0 }
     }
-    for d in list.iter().rev() {
-        let name = d.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-        _ = write!(out, r#"<div class="element"><span class="titre coupe" style="flex:1">{}</span>"#, esc(&name));
-        let id = d.id;
-        out += &match d.state {
-            DlState::Running => format!(
-                r#"<span class="adresse">{} sur {}</span><progress max="100" value="{}"></progress><button class="btn" data-a="dl-stop" data-id="{id}">Annuler</button>"#,
+
+    pub fn active(&self) -> bool {
+        matches!(self.state, DlState::Running | DlState::Paused)
+    }
+}
+
+pub fn size(bytes: i64) -> String {
+    match bytes as f64 {
+        b if b >= 1e9 => format!("{:.2} Go", b / 1e9),
+        b if b >= 1e6 => format!("{:.1} Mo", b / 1e6),
+        b => format!("{:.0} Ko", (b / 1e3).ceil()),
+    }
+    .replace('.', ",")
+}
+
+fn duration(seconds: i64) -> String {
+    match seconds {
+        s if s < 60 => format!("{s} s"),
+        s if s < 3600 => format!("{} min {:02} s", s / 60, s % 60),
+        s => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// `prism` : phrase sur l'état de Prism, vide si l'intégration est coupée.
+pub fn downloads(list: &[Download], old: &[Fetched], prism: &str) -> String {
+    let mut out = page_head("downloads");
+    if !prism.is_empty() {
+        _ = write!(out, r#"<p class="note">{}</p>"#, esc(prism));
+    }
+    let name = |path: &std::path::Path, url: &str| {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        esc(if name.is_empty() { nav::short(url) } else { &name })
+    };
+    let button = |action: &str, image: &str, label: &str, target: &str| {
+        format!(
+            r#"<button class="ico" data-a="{action}" {target} title="{label}" aria-label="{label}">{}</button>"#,
+            icon(image)
+        )
+    };
+    let running: Vec<&Download> = list.iter().filter(|d| d.active()).collect();
+    if !running.is_empty() {
+        _ = write!(out, r#"<h2>En cours · {}</h2><div class="liste">"#, running.len());
+        for d in running.iter().rev() {
+            let id = format!(r#"data-id="{}""#, d.id);
+            let total = if d.total > 0 { size(d.total) } else { "taille inconnue".into() };
+            let rest = match (d.state, d.speed) {
+                (DlState::Paused, _) => "en pause".into(),
+                (_, 0) => "en attente".into(),
+                (_, speed) if d.total > 0 => {
+                    format!("{}/s · reste {}", size(speed), duration((d.total - d.received).max(0) / speed))
+                }
+                (_, speed) => format!("{}/s", size(speed)),
+            };
+            let toggle = if d.state == DlState::Paused {
+                button("dl-pause", "lecture", "Reprendre", &id)
+            } else {
+                button("dl-pause", "pause", "Mettre en pause", &id)
+            };
+            _ = write!(
+                out,
+                r#"<div class="element dl"><div class="corps"><span class="titre coupe">{}</span>{}<progress max="100" {}></progress><span class="adresse">{} sur {total} · {rest}</span></div>{toggle}{}</div>"#,
+                name(&d.path, &d.url),
+                if d.prism.is_empty() { "" } else { r#"<span class="puce">Prism</span>"# },
+                if d.total > 0 { format!(r#"value="{}""#, d.percent()) } else { String::new() },
                 size(d.received),
-                if d.total > 0 { size(d.total) } else { "taille inconnue".into() },
-                d.percent.max(0)
-            ),
-            DlState::Done => format!(
-                r#"<span class="adresse">{}</span><button class="btn" data-a="dl-ouvrir" data-id="{id}">Ouvrir</button><button class="btn" data-a="dl-dossier" data-id="{id}">Afficher dans le dossier</button>"#,
-                size(d.received)
-            ),
-            DlState::Failed => r#"<span class="adresse">Interrompu</span>"#.into(),
-        };
+                button("dl-stop", "x", "Annuler", &id),
+            );
+        }
         out += "</div>";
     }
-    out + "</div>"
-}
-
-pub fn theme_grid(config: &Config) -> String {
-    let card = |t: &Theme| {
-        format!(
-            r#"<button class="theme" data-a="theme" data-v="{}" aria-pressed="{}"><span class="mini" style="--c0:{};--c1:{};--c2:{};--c3:{};--c4:{}"><i class="o"></i><i class="b"><i class="c"></i><i class="a"></i></i></span><span class="nom coupe">{}</span></button>"#,
-            esc(&t.id),
-            t.id == config.current_theme().id,
-            t.frame,
-            t.bar,
-            t.field,
-            t.text,
-            t.accent,
-            esc(&t.name)
-        )
-    };
-    Theme::builtin().iter().chain(&config.custom_themes).map(card).collect()
-}
-
-/// Accents proposés en un clic.
-const ACCENTS: [&str; 8] = ["#d66c46", "#e5484d", "#f0a92b", "#46a758", "#12a594", "#3b8ff0", "#8b7cf6", "#e0559f"];
-
-pub fn theme_editor(config: &Config) -> String {
-    let mut theme = config.current_theme().clone();
-    let mut out = String::from(r#"<div class="accents" role="group" aria-label="Couleur d’accent">"#);
-    for color in ACCENTS {
+    let failed = list.iter().filter(|d| d.state == DlState::Failed);
+    let mut errors = String::new();
+    for d in failed.rev() {
+        let id = format!(r#"data-id="{}""#, d.id);
         _ = write!(
-            out,
-            r#"<button id="accent-{}" data-a="accent" data-v="{color}" style="background:{color}" aria-label="Accent {color}" aria-pressed="{}"></button>"#,
-            &color[1..],
-            theme.accent == color
+            errors,
+            r#"<div class="element dl"><div class="corps"><span class="titre coupe">{}</span><span class="adresse">{}</span></div>{}{}</div>"#,
+            name(&d.path, &d.url),
+            if d.error.is_empty() { "Interrompu".into() } else { esc(&d.error) },
+            button("dl-encore", "reload", "Réessayer dans Ferrox", &id),
+            button("dl-oubli", "x", "Retirer de la liste", &id),
         );
     }
-    out += r#"</div><div class="couleurs">"#;
-    for (key, label, color) in theme.colors_mut() {
-        _ = write!(out, r#"<label><input type="color" data-i="couleur:{key}" value="{color}">{label}</label>"#);
+    if !errors.is_empty() {
+        _ = write!(out, r#"<h2>Interrompus</h2><div class="liste">{errors}</div>"#);
+    }
+    if old.is_empty() {
+        if running.is_empty() && errors.is_empty() {
+            out += "<p>Aucun téléchargement.</p>";
+        }
+        return out;
+    }
+    out += r#"<h2>Terminés</h2><div class="actions"><button class="btn" data-a="dl-vider">Vider la liste</button><span class="adresse">Les fichiers restent sur le disque.</span></div><div class="liste">"#;
+    for (n, f) in old.iter().enumerate().rev().take(300) {
+        let at = format!(r#"data-id="{n}""#);
+        let there = f.path.exists();
+        _ = write!(
+            out,
+            r#"<div class="element dl"><div class="corps"><span class="titre coupe{}">{}</span><span class="adresse coupe">{}{} · {}</span></div><time data-t="{}"></time>{}{}</div>"#,
+            if there { "" } else { " absent" },
+            name(&f.path, &f.url),
+            if there { "" } else { "Fichier déplacé ou supprimé · " },
+            size(f.size),
+            esc(nav::host(&f.url)),
+            f.when,
+            if there {
+                button("dl-ouvrir", "url", "Ouvrir", &at)
+                    + &button("dl-dossier", "archive", "Afficher dans le dossier", &at)
+            } else {
+                button("dl-refaire", "reload", "Télécharger à nouveau", &at)
+            },
+            button("dl-oublier", "x", "Retirer de la liste", &at),
+        );
     }
     out + "</div>"
 }
 
-/// Nom et suppression, pour un thème personnel seulement.
-pub fn theme_owner(config: &Config) -> String {
-    let theme = config.current_theme();
-    if !config.custom_themes.iter().any(|t| t.id == theme.id) {
-        return "<p>Changez une couleur : une copie personnelle du thème est créée, l’original reste intact.</p>"
-            .into();
-    }
+/// Page servie à la place d'un site fermé pendant une séance de travail.
+pub fn focus_page(url: &str, left: u64) -> String {
     format!(
-        r#"<div class="actions"><input id="theme-nom" class="champ" data-i="theme-nom" value="{}" maxlength="40" aria-label="Nom du thème"><button class="btn" data-a="theme-suppr">Supprimer ce thème</button></div>"#,
-        esc(&theme.name)
-    )
-}
-
-fn module_grid(config: &Config) -> String {
-    let active = modules::current(config).id;
-    let card = |m: &modules::Module| {
-        let t = Theme::builtin().iter().find(|t| t.id == m.theme).unwrap_or(&Theme::builtin()[0]);
-        format!(
-            r#"<button id="module-{id}" class="module" data-a="module" data-v="{id}" aria-pressed="{}"><span class="mini m-{id}{}" style="--c0:{};--c1:{};--c2:{};--c3:{};--c4:{};--r:{}px"><i class="o"></i><i class="b"><i class="c"></i><i class="a"></i></i></span><b>{}</b><small>{}</small></button>"#,
-            m.id == active,
-            if m.side_tabs { " cote" } else { "" },
-            t.frame,
-            t.bar,
-            t.field,
-            t.text,
-            t.accent,
-            m.radius / 2,
-            m.name,
-            m.about,
-            id = m.id,
-        )
-    };
-    MODULES.iter().map(card).collect()
-}
-
-struct Section {
-    id: &'static str,
-    name: &'static str,
-    icon: &'static str,
-    html: String,
-}
-
-fn card(title: &str, about: &str, content: &str) -> String {
-    let about = if about.is_empty() { String::new() } else { format!("<p>{about}</p>") };
-    format!(r#"<div class="carte"><h2>{title}</h2>{about}{content}</div>"#)
-}
-
-/// Une ligne de réglage. L'aide se déplie avec « ? ».
-fn line(tag: &str, label: &str, help: &str, control: &str) -> String {
-    let (button, help) = if help.is_empty() {
-        (String::new(), String::new())
-    } else {
-        (
-            format!(
-                r#"<button type="button" class="aide" aria-expanded="false" aria-label="Aide : {label}">?</button>"#
-            ),
-            format!("<small hidden>{help}</small>"),
-        )
-    };
-    format!(r#"<{tag} class="reglage"><span>{label}</span>{button}{control}{help}</{tag}>"#)
-}
-
-fn setting(label: &str, help: &str, control: &str) -> String {
-    line("label", label, help, control)
-}
-
-fn check(key: &str, on: bool) -> String {
-    format!(r#"<input type="checkbox" data-i="regler:{key}"{}>"#, if on { " checked" } else { "" })
-}
-
-fn range(key: &str, value: u32, min: u32, max: u32, unit: &str) -> String {
-    format!(
-        r#"<span class="curseur"><input type="range" data-i="regler:{key}" min="{min}" max="{max}" value="{value}"><output>{value}</output>{unit}</span>"#
-    )
-}
-
-fn field(key: &str, value: &str, hint: &str) -> String {
-    format!(
-        r#"<input class="champ" data-i="regler:{key}" value="{}" placeholder="{hint}" spellcheck="false">"#,
-        esc(value)
-    )
-}
-
-/// Choix côte à côte : tout est visible, un clic suffit.
-fn choice(label: &str, help: &str, key: &str, value: &str, options: &[(&str, &str)]) -> String {
-    let options: String = options
-        .iter()
-        .map(|(id, name)| {
-            let checked = if *id == value { " checked" } else { "" };
-            format!(
-                r#"<label><input type="radio" name="{key}" value="{id}" data-i="regler:{key}"{checked}><span>{name}</span></label>"#
-            )
-        })
-        .collect();
-    line("div", label, help, &format!(r#"<span class="choix" role="radiogroup" aria-label="{label}">{options}</span>"#))
-}
-
-fn modules_section(config: &Config) -> String {
-    card(
-        "Modules",
-        "Un clic change toute l’apparence. Tout reste modifiable ensuite.",
-        &format!(r#"<div class="modules">{}</div>"#, module_grid(config)),
-    )
-}
-
-fn colors_section(config: &Config) -> String {
-    card(
-        "Couleurs",
-        "L’accent, puis chaque partie de l’interface.",
-        &format!(r#"<div id="editeur">{}</div><div id="perso">{}</div>"#, theme_editor(config), theme_owner(config)),
-    ) + &card("Thèmes", "", &format!(r#"<div id="themes" class="themes">{}</div>"#, theme_grid(config)))
-}
-
-fn wallpaper_section(config: &Config) -> String {
-    // Pas d'attribut « accept » : selon le système, la boîte cachait les vidéos, ou tous les fichiers.
-    let import = r#"<label class="btn large">Importer un fond d’écran<input type="file" data-i="fond"></label><p id="retour-fond" role="status"></p>"#;
-    let rows = [
-        setting("Afficher le fond d’écran", "", &check("wallpaper", config.wallpaper)),
-        setting(
-            "Assombrir",
-            "Garde l’heure et les textes lisibles.",
-            &range("wallpaper_dim", config.wallpaper_dim, 0, 90, " %"),
-        ),
-    ]
-    .concat();
-    card(
-        "Votre fond",
-        "Image, GIF ou WebP animé, vidéo WebM, MP4 ou MOV, jusqu’à 1 Go. Les vidéos H.264 sont converties une fois pour toutes : gardez cette page ouverte pendant ce temps.",
-        import,
-    ) + &card("Son affichage", "Sur la page Nouvel onglet", &rows)
-}
-
-fn widgets_section(config: &Config) -> String {
-    let rows = [
-        setting(
-            "Barre de recherche",
-            "Utilise le moteur choisi dans Réglages, Navigation.",
-            &check("search", config.search),
-        ),
-        setting(
-            "Raccourcis",
-            "Vos sites, ajoutés un par un avec « + ». Ferrox n’en ajoute aucun de lui-même.",
-            &check("tiles", config.tiles),
-        ),
-        setting("Horloge", "L’heure et la date de votre ordinateur.", &check("clock", config.clock)),
-    ]
-    .concat();
-    card("Sur votre page", "Affichés dans le nouvel onglet", &rows)
-}
-
-fn interface_section(config: &Config) -> String {
-    let tabs = [
-        choice(
-            "Position",
-            "",
-            "side_tabs",
-            if config.side_tabs { "true" } else { "false" },
-            &[("false", "En haut"), ("true", "Sur le côté")],
-        ),
-        choice(
-            "Forme",
-            "",
-            "tab_style",
-            &config.tab_style,
-            &[("plein", "Intégrés"), ("detache", "Détachés"), ("souligne", "Soulignés")],
-        ),
-    ]
-    .concat();
-    let text = [
-        choice(
-            "Densité",
-            "",
-            "density",
-            &config.density.to_string(),
-            &[("0", "Compacte"), ("1", "Normale"), ("2", "Aérée")],
-        ),
-        setting("Arrondi des angles", "", &range("radius", config.radius, 0, 20, " px")),
-        setting("Taille du texte", "", &range("font_size", config.font_size, 11, 18, " px")),
-        setting(
-            "Police",
-            "Poppins est fournie avec Ferrox. Sinon, le nom d’une police installée. Vide : police du système.",
-            &field("font", &config.font, "Police du système"),
-        ),
-    ]
-    .concat();
-    let bars = [
-        setting(
-            "Barre de favoris",
-            "Elle apparaît dès que vous ajoutez un favori avec l’étoile.",
-            &check("bookmarks_bar", config.bookmarks_bar),
-        ),
-        setting("Bouton d’accueil", "", &check("home_button", config.home_button)),
-        setting(
-            "Barre de titre du système",
-            "Prend effet au prochain démarrage.",
-            &check("native_frame", config.native_frame),
-        ),
-    ]
-    .concat();
-    card("Onglets", "", &tabs) + &card("Texte et formes", "", &text) + &card("Barres", "", &bars)
-}
-
-fn browsing_section(config: &Config) -> String {
-    let mut engines: Vec<(&str, &str)> = nav::ENGINES.iter().map(|e| (e.0, e.1)).collect();
-    engines.push(("perso", "Autre"));
-    let search = [
-        choice("Moteur", "", "engine", &config.engine, &engines),
-        setting(
-            "Adresse de l’autre moteur",
-            "En https://, où %s remplace la recherche. Utilisée si « Autre » est choisi.",
-            &field("custom_engine", &config.custom_engine, "https://exemple.fr/?q=%s"),
-        ),
-        setting(
-            "Suggestions de Google",
-            "Avec le moteur Google, ce que vous tapez dans la barre lui est envoyé au fil de la frappe, sans vos cookies, jusqu’à ce que cela forme une adresse. Rien en onglet privé.",
-            &check("web_suggest", config.web_suggest),
-        ),
-    ]
-    .concat();
-    let tabs = [
-        setting("Page d’accueil", "Vide : page Nouvel onglet.", &field("home", &config.home, "ferrox://newtab")),
-        setting("Rouvrir les onglets au démarrage", "", &check("restore", config.restore)),
-        setting("Demander où enregistrer chaque fichier", "", &check("ask_download", config.ask_download)),
-        choice(
-            "Mettre en veille les onglets inactifs",
-            "Libère leur mémoire. Un onglet qui joue du son, utilise le micro ou contient un formulaire commencé reste actif.",
-            "sleep_minutes",
-            &config.sleep_minutes.to_string(),
-            &[("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 h"), ("0", "Jamais")],
-        ),
-    ]
-    .concat();
-    card("Moteur de recherche", "", &search) + &card("Onglets et fichiers", "", &tabs)
-}
-
-fn import_section(sources: &[Source]) -> String {
-    let found: String = sources
-        .iter()
-        .map(|s| {
-            let id = esc(&s.id);
-            let button = format!(r#"<button class="btn fort" data-a="importer" data-v="{id}">Importer</button>"#);
-            line("div", &esc(&s.name), "", &button)
-        })
-        .collect();
-    let none = "<p>Ni Chrome, ni Brave, ni Edge n’a été trouvé sur cet ordinateur.</p>";
-    let file = r#"<label class="btn">Parcourir…<input type="file" multiple data-i="import-fichier"></label>"#;
-    let rows = format!(
-        r#"<p id="retour-import" role="status"></p>{}{}"#,
-        if found.is_empty() { none } else { &found },
-        setting(
-            "Depuis un fichier",
-            "Favoris exportés par n’importe quel navigateur (.html), ou historique Chrome obtenu avec Google Takeout (.json).",
-            file,
-        ),
-    );
-    card(
-        "Importer",
-        "Favoris et historique d’un autre navigateur. Rien n’est envoyé sur Internet. Les mots de passe et les connexions aux sites ne peuvent pas être repris.",
-        &rows,
-    )
-}
-
-fn advanced_section(config: &Config) -> String {
-    let shared = serde_json::to_string_pretty(config.current_theme()).unwrap_or_default();
-    card(
-        "CSS personnalisé",
-        "Appliqué à toute l’interface de Ferrox, pas aux sites. Cette page-ci l’ignore : vous pourrez toujours revenir le corriger.",
-        &format!(
-            r#"<textarea data-i="regler:css" spellcheck="false" aria-label="CSS personnalisé" placeholder=".onglet {{ font-weight: 600 }}">{}</textarea>"#,
-            esc(&config.css)
-        ),
-    ) + &card(
-        "Partager un thème",
-        "Copiez ce texte pour partager le thème actuel, ou collez celui d’un autre puis importez-le.",
-        &format!(
-            r#"<textarea id="partage" spellcheck="false" aria-label="Thème au format JSON">{}</textarea><div class="actions"><button class="btn fort" data-a="theme-import" data-lit="partage">Importer ce thème</button><span id="retour" role="status"></span></div>"#,
-            esc(&shared)
-        ),
-    )
-}
-
-/// Boutons des rubriques et rubriques. Tout est envoyé d'un coup ; pont.js montre celle choisie.
-fn sections(list: Vec<Section>) -> (String, String) {
-    list.into_iter().fold(Default::default(), |(mut menu, mut body), Section { id, name, icon: image, html }| {
-        let image = if image.is_empty() { String::new() } else { icon(image) };
-        _ = write!(menu, r#"<button id="aller-{id}" data-rubrique="{id}">{image}{name}</button>"#);
-        _ = write!(body, r#"<section data-nom="{id}" aria-label="{name}" hidden>{html}</section>"#);
-        (menu, body)
-    })
-}
-
-pub fn settings(config: &Config, sources: &[Source]) -> String {
-    let (menu, body) = sections(vec![
-        Section { id: "modules", name: "Modules", icon: "module", html: modules_section(config) },
-        Section { id: "couleurs", name: "Couleurs", icon: "drop", html: colors_section(config) },
-        Section { id: "fonds", name: "Fond d’écran", icon: "image", html: wallpaper_section(config) },
-        Section { id: "widgets", name: "Nouvel onglet", icon: "home", html: widgets_section(config) },
-        Section { id: "interface", name: "Interface", icon: "max", html: interface_section(config) },
-        Section { id: "navigation", name: "Navigation", icon: "url", html: browsing_section(config) },
-        Section { id: "importer", name: "Importer", icon: "down", html: import_section(sources) },
-        Section { id: "avance", name: "Avancé", icon: "code", html: advanced_section(config) },
-    ]);
-    format!(
-        r#"{}<div class="volets"><aside><input id="filtre" type="search" class="champ" placeholder="Chercher un réglage" aria-label="Chercher un réglage" autocomplete="off">{menu}</aside><div class="rubriques">{body}<p id="rien" hidden>Aucun réglage ne correspond.</p></div></div>"#,
-        page_head("settings")
-    )
-}
-
-/// Panneau de la page Nouvel onglet : l'essentiel, avec le résultat visible derrière.
-pub fn panel(config: &Config) -> String {
-    let (menu, body) = sections(vec![
-        Section { id: "fonds", name: "Fonds", icon: "", html: wallpaper_section(config) },
-        Section { id: "widgets", name: "Widgets", icon: "", html: widgets_section(config) },
-        Section { id: "style", name: "Style", icon: "", html: modules_section(config) + &colors_section(config) },
-    ]);
-    format!(
-        r#"{BRAND}<nav>{menu}</nav><div class="rubriques">{body}</div><footer><button class="btn large" data-a="ici:settings">Tous les réglages</button></footer>"#
+        r#"<div class="centre"><h1>Séance de travail en cours</h1><p>{} est fermé jusqu’à la fin de la séance, dans {} min.</p><div class="actions"><button class="btn fort" data-a="precedent">Revenir</button><button class="btn" data-a="concentration-pause">Ouvrir quand même, 5 minutes</button></div></div>"#,
+        esc(nav::host(url)),
+        left.div_ceil(60).max(1),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::slice::from_ref;
 
     const EVIL: &str = r#"<img src=x onerror="alert(1)">'&"#;
 
@@ -963,22 +1014,50 @@ mod tests {
         store.config.css = "</style><script>".into();
         store.config.shortcuts = vec![Link { url: EVIL.into(), title: EVIL.into(), folder: String::new() }];
         store.config.font = "x;}</style>".into();
-        let download =
-            Download { id: 1, path: EVIL.into(), percent: 0, received: 0, total: 0, state: DlState::Running };
+        let download = Download { id: 1, path: EVIL.into(), error: EVIL.into(), ..Download::default() };
+        let old = crate::store::Fetched { url: EVIL.into(), path: EVIL.into(), ..Default::default() };
+        let group = Group { id: 1, name: EVIL.into(), color: EVIL.into(), folded: false };
+        let space = Space { id: 1, name: EVIL.into() };
+        let login = Login { id: 1, site: EVIL.into(), user: EVIL.into(), password: EVIL.into(), ..Login::default() };
+        store.config.walls =
+            vec![crate::store::Wall { id: "1".into(), name: EVIL.into(), album: EVIL.into(), ..Default::default() }];
+        store.config.sites = [(EVIL.into(), [(EVIL.into(), true)].into())].into();
+        store.config.widgets = crate::widgets::KINDS
+            .iter()
+            .map(|k| {
+                crate::widgets::add(&mut store.config.clone(), k.id)
+                    .map(|_| {
+                        let mut config = Config { widgets: Vec::new(), ..Config::default() };
+                        crate::widgets::add(&mut config, k.id);
+                        config.widgets.remove(0)
+                    })
+                    .unwrap()
+            })
+            .collect();
+        store.focus.add_task(EVIL);
+        store.focus.notes = EVIL.into();
+        let tab = TabInfo { group: 1, ..tab };
+        let facts = crate::settings::Facts { editing: "+".into(), engine: EVIL.into(), ..Default::default() };
         let html = [
-            tab_row(&store.config, &[&tab], 1),
-            tab_column(&[&tab], 1),
+            tab_row(&store.config, &[&tab], 1, from_ref(&group), from_ref(&space), 1),
+            tab_column(&[&tab], 1, from_ref(&group), from_ref(&space), 1),
+            tab_menu(&tab, &[Group { id: 2, ..group.clone() }], from_ref(&space)).html,
+            group_menu(&group).html,
+            space_menu(&[space], 1).html,
+            login_menu(&[login]),
             bookmarks_bar(&store.config, &store.bookmarks),
             suggestions(&nav::suggest(&store, EVIL), None),
             permission_band(EVIL, EVIL),
             auth_band(EVIL),
-            newtab(&store, false),
-            error(EVIL, EVIL),
+            crate::widgets::page(&store, &Default::default(), false),
+            error(EVIL, EVIL, true),
+            focus_page(EVIL, 1),
             history(&store),
             bookmarks(&store),
-            downloads(&[download]),
-            settings(&store.config, &[]),
-            panel(&store.config),
+            downloads(&[download.clone(), Download { state: DlState::Failed, ..download }], &[old], EVIL),
+            crate::settings::settings(&store, &facts),
+            crate::settings::panel(&store.config),
+            crate::settings::welcome(&store, &facts),
             css(&store.config, true),
         ]
         .concat();

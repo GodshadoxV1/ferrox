@@ -14,7 +14,7 @@
   // Page Réglages : une rubrique à la fois, ou tout ce qui correspond au texte cherché.
   const settings = document.documentElement.dataset.vue === "settings";
   const newtab = document.documentElement.dataset.vue === "newtab";
-  let section = newtab ? "fonds" : "modules", query = "";
+  let section = newtab ? "fonds" : "apparence", query = "", step = 0;
   const plain = (text) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const sort = () => {
     const words = plain(query).split(/\s+/).filter(Boolean);
@@ -23,9 +23,9 @@
     for (const part of document.querySelectorAll("section[data-nom]")) {
       let any = false;
       for (const card of part.querySelectorAll(".carte")) {
-        const whole = hit(card.querySelector("h2"));
+        const whole = !words.length || hit(card.querySelector("h2"));
         card.hidden = !whole;
-        for (const el of card.querySelectorAll(".reglage, .module, .theme")) {
+        for (const el of card.querySelectorAll(".reglage, .module, .theme, .reglage-widget")) {
           el.hidden = !whole && !hit(el);
           if (!el.hidden) card.hidden = false;
         }
@@ -40,6 +40,15 @@
       el.classList.toggle("ici", here);
       if (here) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
     }
+  };
+
+  // Assistant de démarrage : une étape à la fois.
+  const steps = () => {
+    const all = document.querySelectorAll("[data-etape]");
+    all.forEach((el, n) => { el.hidden = n !== step; });
+    if (!all.length) return;
+    document.querySelector('[data-pas="-1"]').disabled = step === 0;
+    document.querySelector('[data-pas="1"]').textContent = step === all.length - 1 ? "Commencer" : "Continuer";
   };
 
   // Historique : heure locale, et un titre par jour.
@@ -68,8 +77,12 @@
       if (!el || (el._html === html && !settings && id !== "panneau")) continue;
       if (dragged && el.contains(dragged)) { waiting[id] = html; continue; }
       const focus = el.contains(document.activeElement) && document.activeElement.id;
+      const open = [...el.querySelectorAll("details[open]")].map((d) => d.id);
+      const scroll = el.querySelector(".rubriques")?.scrollTop;
       el._html = html;
       el.innerHTML = html;
+      for (const name of open) if ($(name)) $(name).open = true;
+      if (scroll) el.querySelector(".rubriques").scrollTop = scroll;
       if (focus) $(focus)?.focus();
       const auto = el.querySelector("[autofocus]");
       if (auto) { auto.focus(); auto.select?.(); }
@@ -78,10 +91,13 @@
     if (settings && $("filtre")) $("filtre").value = query;
     if (settings || regions.panneau) sort();
     days();
+    steps();
   };
 
   window.F = {
-    patch,
+    patch, send,
+    section: (name) => { section = name; query = ""; sort(); },
+    vider: (id) => { if ($(id)) $(id).value = ""; },
     css: (text, classes) => { $("theme").textContent = text; document.documentElement.className = classes; },
     url: (text, force) => {
       const el = $("url");
@@ -102,8 +118,19 @@
     if (!answer.ok) throw new Error(await answer.text() || "Import interrompu.");
     return answer;
   };
+  // Vignette de la bibliothèque : une petite image, pour ne pas ouvrir dix vidéos dans les réglages.
+  const thumbnail = async (image, w, h) => {
+    const canvas = new OffscreenCanvas(400, Math.max(1, Math.round(400 * h / w)));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    await post("/fond-mini", await canvas.convertToBlob({ type: "image/jpeg", quality: .8 }).then((blob) => blob.arrayBuffer()));
+  };
   const readable = async (file) => {
-    if (await createImageBitmap(file).then((image) => (image.close(), true), () => false)) return true;
+    const image = await createImageBitmap(file).catch(() => null);
+    if (image) {
+      await thumbnail(image, image.width, image.height);
+      image.close();
+      return true;
+    }
     const video = document.createElement("video");
     video.muted = true;
     video.src = URL.createObjectURL(file);
@@ -111,6 +138,7 @@
       video.onloadeddata = () => done(video.videoWidth > 0);
       video.onerror = () => done(false);
     });
+    if (ok) await thumbnail(video, video.videoWidth, video.videoHeight);
     URL.revokeObjectURL(video.src);
     return ok;
   };
@@ -124,6 +152,7 @@
         const w = info("X-Largeur"), h = info("X-Hauteur"), total = info("X-Total");
         const frame = new VideoFrame(await answer.arrayBuffer(), { format: "I420", codedWidth: w, codedHeight: h, timestamp: info("X-Instant") });
         if (!encoder) {
+          await thumbnail(frame, w, h);
           const scale = Math.min(1, 1920 / Math.max(w, h)), even = (n) => Math.round(n * scale / 2) * 2;
           const width = even(w), height = even(h), rate = total * 1000 / info("X-Duree") || 30;
           encoder = new VideoEncoder({
@@ -150,21 +179,40 @@
       if (failure) throw failure;
     } finally { if (encoder?.state === "configured") encoder.close(); }
   };
+  const STEP = 4 << 20;
+  const upload = async (file, first, say) => {
+    for (let at = 0; at === 0 || at < file.size; at += STEP) {
+      await post(at ? "/fond-suite" : first, await file.slice(at, at + STEP).arrayBuffer());
+      say(`Copie de ${file.name} : ${Math.round(Math.min(1, (at + STEP) / file.size) * 100)} %`);
+    }
+  };
   let importing = false;
-  const wallpaper = async (file) => {
-    const say = (text) => { const el = $("retour-fond"); if (el) el.textContent = text; };
-    if (importing) return;
+  // Un fichier à la fois : le serveur n'a qu'une place pour celui en cours.
+  const adopt = async (files, sound) => {
+    const say = (text) => { const el = $("retour-fond"); if (el && !sound) el.textContent = text; };
+    if (importing) return say("Un import est déjà en cours.");
     importing = true;
-    try {
-      const STEP = 4 << 20;
-      for (let at = 0; at === 0 || at < file.size; at += STEP) {
-        await post(at ? "/fond-suite" : "/fond-debut", await file.slice(at, at + STEP).arrayBuffer());
-        say(`Copie : ${Math.round(Math.min(1, (at + STEP) / file.size) * 100)} %`);
-      }
-      const ok = await readable(file);
-      if (!ok) await convert(say);
-      send("fond", { v: ok ? "" : "film" });
-    } catch (e) { say(e.message); } finally { importing = false; }
+    const failed = [];
+    for (const file of files) {
+      try {
+        await upload(file, sound ? "/son-debut" : "/fond-debut", say);
+        const ok = sound || await readable(file);
+        if (!ok) await convert(say);
+        send(sound ? "son-ajout" : "fond", { v: ok ? "" : "film", k: file.name });
+        await queue;
+      } catch (e) { failed.push(`${file.name} : ${e.message}`); }
+    }
+    importing = false;
+    // Après la mise à jour de la page, qui efface ce texte.
+    if (failed.length) setTimeout(() => (sound ? alert(failed.join("\n")) : say(failed.join(" · "))), 300);
+  };
+
+  // Liste à réordonner : par glisser, ou avec les flèches.
+  const reorder = (item, before) => {
+    const list = item.closest("[data-range]");
+    list.insertBefore(item, before);
+    item.focus();
+    send(list.dataset.range, { v: [...list.querySelectorAll("[data-cle]")].map((el) => el.dataset.cle).join(" ") });
   };
 
   const popup = document.documentElement.dataset.vue === "pop";
@@ -179,6 +227,14 @@
       sort();
       return (newtab ? $("panneau").querySelector(".rubriques") : window).scrollTo(0, 0);
     }
+    const move = e.target.closest("[data-pas]");
+    if (move) {
+      step += +move.dataset.pas;
+      if (step >= document.querySelectorAll("[data-etape]").length) return send("bienvenue-fin");
+      steps();
+      return scrollTo(0, 0);
+    }
+    if (e.target.closest("button[data-edition]")) return window.F.edition ? window.F.edition(true) : send("edition");
     const help = e.target.closest(".aide");
     if (help) {
       e.preventDefault(); // dans un <label>, le clic changerait aussi le réglage
@@ -188,27 +244,50 @@
     }
     const el = e.target.closest("[data-a]");
     if (!el || e.button) return;
+    if (el.dataset.sur && !el.dataset.vu) {
+      const [html, label] = [el.innerHTML, el.dataset.sur];
+      el.dataset.vu = "1";
+      el.textContent = label;
+      setTimeout(() => { if (el.isConnected) { delete el.dataset.vu; el.innerHTML = html; } }, 4000);
+      return;
+    }
     const box = el.getBoundingClientRect();
-    if (el.dataset.lit) return send(el.dataset.a, { ...args(el), v: el.dataset.lit.split(" ").map((id) => $(id).value).join("\n") });
+    if (el.dataset.lit) {
+      const fields = el.dataset.lit.split(" ").map($);
+      const v = fields.map((field) => field.value).join("\n");
+      if ("vider" in el.dataset) for (const field of fields) field.value = "";
+      return send(el.dataset.a, { ...args(el), v });
+    }
     send(el.dataset.a, { ...args(el), x: Math.round(box.right), y: Math.round(box.bottom) });
   });
   document.addEventListener("auxclick", (e) => {
     const el = e.target.closest("[data-m]");
     if (el && e.button === 1) send(el.dataset.m, args(el));
   });
+  document.addEventListener("contextmenu", (e) => {
+    const el = e.target.closest("[data-d]");
+    if (!el) return;
+    e.preventDefault();
+    send(el.dataset.d, { ...args(el), x: e.clientX, y: e.clientY });
+  });
+  document.addEventListener("change", (e) => { if (e.target.dataset.c) send(e.target.dataset.c, { v: e.target.value }); });
   document.addEventListener("input", (e) => {
     const el = e.target;
     if (el.type === "file") {
       const files = [...el.files];
       el.value = ""; // choisir deux fois le même fichier doit marcher
-      if (el.dataset.i === "fond") return files[0] && wallpaper(files[0]);
+      if (el.dataset.i === "fond" || el.dataset.i === "son-fichier") return adopt(files, el.dataset.i !== "fond");
       return files.forEach((file) => file.text().then((v) => send(el.dataset.i, { v })));
     }
     if (el.id === "filtre") { query = el.value; return sort(); }
+    if (el.id === "filtre-liste") {
+      for (const row of document.querySelectorAll(".element")) row.hidden = !plain(row.textContent).includes(plain(el.value));
+      return;
+    }
     if (!el.dataset.i) return;
     const v = el.type === "checkbox" ? String(el.checked) : el.value;
     if (el.nextElementSibling?.tagName === "OUTPUT") el.nextElementSibling.value = v;
-    const more = { v };
+    const more = { v, id: +el.dataset.id || 0 };
     if (el.id === "url") {
       const box = el.closest(".omni").getBoundingClientRect();
       Object.assign(more, { x: Math.round(box.left), y: Math.round(box.bottom), w: Math.round(box.width) });
@@ -223,6 +302,13 @@
       return all[all.indexOf(el) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
     }
     if (box && e.key === "Escape") return el.blur();
+    if (el.dataset?.cle && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+      const near = e.key === "ArrowLeft" ? el.previousElementSibling : el.nextElementSibling;
+      if (near) reorder(el, e.key === "ArrowLeft" ? near : near.nextSibling);
+      return e.preventDefault();
+    }
+    // Onglets et étiquettes se choisissent aussi au clavier.
+    if (el.getAttribute?.("role") === "tab" && (e.key === "Enter" || e.key === " ")) return el.click();
     if (el.dataset?.touches) {
       const names = { Enter: e.altKey ? "alt-entree" : e.shiftKey ? "maj-entree" : "entree", Escape: "echap" };
       if (el.id === "url") Object.assign(names, { ArrowDown: "bas", ArrowUp: "haut" });
@@ -236,59 +322,28 @@
   document.addEventListener("focusin", (e) => { if (e.target.id === "url") e.target.select(); });
 
   document.addEventListener("dragstart", (e) => {
-    dragged = e.target.closest?.("[data-glisse]");
+    dragged = e.target.closest?.("[data-glisse], [data-cle]");
     if (dragged) e.dataTransfer.effectAllowed = "move"; else e.preventDefault();
   });
   document.addEventListener("dragover", (e) => { if (dragged) e.preventDefault(); });
   document.addEventListener("drop", (e) => {
     e.preventDefault();
-    const target = e.target.closest?.("[data-glisse]");
-    if (dragged && target && target !== dragged) {
+    const target = e.target.closest?.("[data-glisse], [data-cle]");
+    if (dragged?.dataset.cle && target?.dataset.cle && target !== dragged) {
+      const box = target.getBoundingClientRect();
+      reorder(dragged, e.clientX < box.left + box.width / 2 ? target : target.nextSibling);
+    } else if (dragged?.dataset.id && target?.dataset.id && target !== dragged) {
       send("deplacer", { id: +dragged.dataset.id, v: target.dataset.id });
     }
   });
   document.addEventListener("dragend", () => { dragged = null; patch(waiting); waiting = {}; });
 
-  if (document.documentElement.dataset.vue === "newtab") {
-    const tick = () => {
-      const now = new Date(), clock = $("heure");
-      if (!clock) return;
-      clock.textContent = now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-      $("date").textContent = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
-    };
-    setInterval(tick, 5000);
-    const drawer = (open) => {
-      const panel = $("panneau");
-      if (open === !panel.inert) return;
-      panel.inert = !open;
-      $("tiroir").setAttribute("aria-expanded", String(open));
-      (open ? panel.querySelector("nav button") : $("tiroir"))?.focus({ preventScroll: true });
-    };
-    $("tiroir").addEventListener("click", () => drawer($("panneau").inert));
-    $("contenu").addEventListener("pointerdown", () => { if (!$("panneau").inert) { $("panneau").inert = true; $("tiroir").setAttribute("aria-expanded", "false"); } });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") drawer(false); });
-    // Icône d'un raccourci : elle ne remplace l'initiale qu'une fois chargée.
-    document.addEventListener("load", (e) => e.target.closest?.(".logo")?.classList.add("vu"), true);
-    // Le bouton du formulaire envoie déjà tout : pas de navigation.
-    document.addEventListener("submit", (e) => e.preventDefault());
-    // Hors de #contenu, que chaque réglage redessine : la vidéo ne repart pas de zéro.
-    const film = () => {
-      const root = document.documentElement, box = $("film");
-      const version = root.classList.contains("film") ? getComputedStyle(root).getPropertyValue("--film") : "";
-      if (box.dataset.version === version) return;
-      box.dataset.version = version;
-      box.replaceChildren();
-      if (!version) return;
-      const video = document.createElement("video");
-      Object.assign(video, { muted: true, loop: true, playsInline: true, src: `/fond?${version}` });
-      video.autoplay = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-      box.append(video);
-    };
-    film();
-    const css = window.F.css;
-    window.F.css = (...args) => { css(...args); film(); };
-    const base = patch;
-    window.F.patch = (r) => { base(r); tick(); };
+  // La barre du haut ne se ferme jamais : c'est elle qui rapporte le mode clair ou sombre du système.
+  if (document.documentElement.dataset.vue === "haut") {
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    system.addEventListener("change", () => send("systeme", { v: String(system.matches) }));
+    send("systeme", { v: String(system.matches) });
   }
-  send("pret", { v: document.documentElement.dataset.vue });
+  // Après le script propre à la page, qui complète F.
+  setTimeout(() => send("pret", { v: document.documentElement.dataset.vue }));
 })();

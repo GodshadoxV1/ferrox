@@ -1,17 +1,28 @@
 //! Ferrox : navigateur Chromium personnalisable.
 
+mod ambiance;
 mod app;
+mod archive;
+mod ext;
 mod film;
+mod focus;
 mod handlers;
 mod import;
+mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
+mod meteo;
 mod modules;
 mod nav;
+mod net;
+mod prism;
 mod scheme;
+mod settings;
+mod shield;
 mod store;
-mod suggest;
+mod vault;
 mod view;
+mod widgets;
 
 use app::{Ev, emit};
 use cef::{args::Args, rc::*, *};
@@ -21,10 +32,14 @@ wrap_app! {
     struct Ferrox;
 
     impl App {
-        fn on_before_command_line_processing(&self, _process: Option<&CefString>, line: Option<&mut CommandLine>) {
+        fn on_before_command_line_processing(&self, process: Option<&CefString>, line: Option<&mut CommandLine>) {
             // Sans cette option, les demandes de mot de passe HTTP vont à une boîte Chrome absente ici.
             if let Some(line) = line {
                 line.append_switch(Some(&"disable-chrome-login-prompt".into()));
+                // Vide dans les processus auxiliaires, qui héritent des options utiles sans repasser ici.
+                if process.is_none_or(|p| p.to_string().is_empty()) && !app::extensions().is_empty() {
+                    line.append_switch_with_value(Some(&"load-extension".into()), Some(&app::extensions().into()));
+                }
             }
         }
 
@@ -84,13 +99,15 @@ pub fn run(args: &Args, sandbox_info: *mut u8) -> i32 {
     #[cfg(target_os = "macos")]
     mac::create_app();
 
+    app::start();
+    let languages = app::languages();
     let profile = store::data_dir().join("Chromium");
     let profile = profile.to_string_lossy();
     let settings = Settings {
         root_cache_path: profile.as_ref().into(),
         cache_path: profile.as_ref().into(),
         locale: "fr".into(),
-        accept_language_list: "fr-FR,fr,en-US,en".into(),
+        accept_language_list: languages.as_str().into(),
         persist_session_cookies: 1,
         log_severity: LogSeverity::ERROR,
         log_file: store::data_dir().join("chromium.log").to_string_lossy().as_ref().into(),
@@ -105,6 +122,7 @@ pub fn run(args: &Args, sandbox_info: *mut u8) -> i32 {
     run_message_loop();
     app::drop_app();
     shutdown();
+    app::relaunch_if_asked();
     0
 }
 

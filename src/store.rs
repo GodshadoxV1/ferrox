@@ -1,8 +1,13 @@
 //! Données persistantes : réglages, thèmes, historique, favoris, session.
 
+use crate::{
+    focus::Focus,
+    keys, modules,
+    widgets::{self, Layout, Widget},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs, io,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -146,28 +151,68 @@ pub struct Config {
     pub module: String,
     pub theme: String,
     pub custom_themes: Vec<Theme>,
+    /// Suivre le mode clair ou sombre du système, avec un thème pour chacun.
+    pub auto_theme: bool,
+    pub theme_light: String,
+    pub theme_dark: String,
     pub engine: String,
-    pub custom_engine: String,
+    pub engines: Vec<Engine>,
+    /// Avant la 0.5 : un seul moteur ajouté, repris dans `engines`.
+    #[serde(skip_serializing)]
+    pub(crate) custom_engine: String,
     /// Envoyer la frappe à Google pour compléter la recherche.
     pub web_suggest: bool,
     pub home: String,
     pub side_tabs: bool,
     pub bookmarks_bar: bool,
-    pub home_button: bool,
+    /// Boutons de la barre d'outils, dans l'ordre ; « adresse » sépare la gauche de la droite.
+    pub toolbar: Vec<String>,
+    /// Raccourcis clavier modifiés : action → combinaison, vide pour aucun.
+    pub keys: BTreeMap<String, String>,
+    #[serde(skip_serializing)]
+    pub(crate) home_button: bool,
     pub tab_style: String,
     pub font: String,
     pub font_size: u32,
     pub radius: u32,
     pub density: u32,
+    /// Épaisseur des bordures.
+    pub border: u32,
+    pub animations: bool,
+    /// Flou et opacité des surfaces posées sur le fond d'écran.
+    pub glass_blur: u32,
+    pub glass_opacity: u32,
     pub css: String,
     pub wallpaper: bool,
-    /// Le fond est une vidéo, pas une image.
-    pub wallpaper_video: bool,
+    pub walls: Vec<Wall>,
+    /// Fond affiché.
+    pub wall: String,
+    /// Changement automatique : « non », « onglet » ou un nombre de minutes.
+    pub wall_every: String,
+    /// Fonds concernés : « tous », « favoris » ou une collection.
+    pub wall_from: String,
+    pub wall_motion: bool,
     pub wallpaper_dim: u32,
-    pub wallpaper_version: u64,
-    pub clock: bool,
-    pub search: bool,
-    pub tiles: bool,
+    pub wall_blur: u32,
+    pub wall_light: u32,
+    #[serde(skip_serializing)]
+    pub(crate) wallpaper_video: bool,
+    #[serde(skip_serializing)]
+    pub(crate) clock: Option<bool>,
+    #[serde(skip_serializing)]
+    pub(crate) search: Option<bool>,
+    #[serde(skip_serializing)]
+    pub(crate) tiles: Option<bool>,
+    pub widgets: Vec<Widget>,
+    pub layouts: Vec<Layout>,
+    /// Ambiances : volume de chaque son, volume général, mélanges enregistrés.
+    pub sounds: BTreeMap<String, u32>,
+    pub sound_volume: u32,
+    pub sound_files: Vec<Sound>,
+    pub mixes: Vec<Mix>,
+    /// Sites fermés pendant une séance de travail, un par ligne.
+    pub focus_sites: String,
+    pub focus_block: bool,
     /// Raccourcis de la page Nouvel onglet, ajoutés à la main.
     pub shortcuts: Vec<Link>,
     /// Version de l'apparence de base ; absente (0) avant la 0.3.
@@ -176,7 +221,62 @@ pub struct Config {
     pub restore: bool,
     pub sleep_minutes: u32,
     pub ask_download: bool,
+    pub download_dir: String,
+    /// Confier les téléchargements à Prism quand il est ouvert.
+    pub prism: bool,
     pub native_frame: bool,
+    pub languages: String,
+    pub block_trackers: bool,
+    pub block_cookies: bool,
+    pub https_only: bool,
+    pub do_not_track: bool,
+    /// Réponses retenues : site → permission → autorisée.
+    pub sites: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Extensions installées : dossier → activée.
+    pub extensions: BTreeMap<String, bool>,
+    /// L'assistant de démarrage a été vu ou passé.
+    pub welcomed: bool,
+}
+
+/// Moteur de recherche. `key` : mot-clé tapé en tête de la barre d'adresse.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Engine {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+    pub url: String,
+}
+
+/// Fond d'écran de la bibliothèque ; le fichier est `fonds/<id>`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wall {
+    pub id: String,
+    pub name: String,
+    pub video: bool,
+    pub favorite: bool,
+    pub album: String,
+}
+
+/// Son ajouté par l'utilisateur ; le fichier est `sons/<id>`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sound {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mix {
+    pub name: String,
+    pub sounds: BTreeMap<String, u32>,
+}
+
+/// Plus petit numéro libre, pour nommer un fichier ou une entrée.
+pub fn free_id<'a>(used: impl Iterator<Item = &'a str> + Clone) -> String {
+    (1u32..).map(|n| n.to_string()).find(|id| !used.clone().any(|u| u == id)).expect("suite infinie")
 }
 
 impl Default for Config {
@@ -185,40 +285,217 @@ impl Default for Config {
             module: "ferrox".into(),
             theme: "ferrox".into(),
             custom_themes: Vec::new(),
+            auto_theme: false,
+            theme_light: "papier".into(),
+            theme_dark: "ferrox".into(),
             engine: "google".into(),
+            engines: crate::nav::builtin_engines(),
             custom_engine: String::new(),
             web_suggest: true,
             home: String::new(),
             side_tabs: false,
             bookmarks_bar: true,
+            toolbar: TOOLBAR.map(String::from).into(),
+            keys: BTreeMap::new(),
             home_button: false,
             tab_style: "plein".into(),
             font: "Poppins".into(),
             font_size: 13,
             radius: 12,
             density: 1,
+            border: 1,
+            animations: true,
+            glass_blur: 14,
+            glass_opacity: 22,
             css: String::new(),
             wallpaper: false,
-            wallpaper_video: false,
+            walls: Vec::new(),
+            wall: String::new(),
+            wall_every: "non".into(),
+            wall_from: "tous".into(),
+            wall_motion: true,
             wallpaper_dim: 35,
-            wallpaper_version: 0,
-            clock: true,
-            search: true,
-            tiles: true,
+            wall_blur: 0,
+            wall_light: 100,
+            wallpaper_video: false,
+            clock: None,
+            search: None,
+            tiles: None,
+            widgets: widgets::preset("ferrox"),
+            layouts: Vec::new(),
+            sounds: BTreeMap::new(),
+            sound_volume: 70,
+            sound_files: Vec::new(),
+            mixes: Vec::new(),
+            focus_sites: "youtube.com\ninstagram.com\ntiktok.com\nx.com\nfacebook.com\nreddit.com\ntwitch.tv".into(),
+            focus_block: false,
             shortcuts: Vec::new(),
-            look: 1,
+            look: LOOK,
             restore: true,
             sleep_minutes: 30,
             ask_download: false,
+            download_dir: String::new(),
+            prism: false,
             native_frame: false,
+            languages: "fr-FR, fr, en-US, en".into(),
+            block_trackers: true,
+            block_cookies: false,
+            https_only: false,
+            do_not_track: false,
+            sites: BTreeMap::new(),
+            extensions: BTreeMap::new(),
+            welcomed: false,
         }
     }
 }
 
+const LOOK: u32 = 2;
+/// Boutons d'origine de la barre d'outils.
+pub const TOOLBAR: [&str; 9] = [
+    "precedent",
+    "suivant",
+    "recharger",
+    "adresse",
+    "page:downloads",
+    "ambiance",
+    "page:passwords",
+    "page:history",
+    "menu",
+];
+
 impl Config {
+    pub fn theme_named(&self, id: &str) -> Option<&Theme> {
+        Theme::builtin().iter().chain(&self.custom_themes).find(|t| t.id == id)
+    }
+
     pub fn current_theme(&self) -> &Theme {
-        let builtin = Theme::builtin();
-        builtin.iter().chain(&self.custom_themes).find(|t| t.id == self.theme).unwrap_or(&builtin[0])
+        self.theme_named(&self.theme).unwrap_or(&Theme::builtin()[0])
+    }
+
+    /// Reprend les réglages d'une version antérieure. `dir` : là où était le fond unique.
+    fn migrate(&mut self, dir: &Path) {
+        if self.look == 0 {
+            // Apparence d'origine jamais retouchée : elle suit la nouvelle. Sinon, on garde les choix faits.
+            if (self.module.as_str(), self.radius, self.font.as_str()) == ("ferrox", 8, "") {
+                (self.radius, self.font) = (12, "Poppins".into());
+            }
+        }
+        if self.look < 2 {
+            self.welcomed = true;
+            for (kind, on) in [("horloge", self.clock), ("recherche", self.search), ("raccourcis", self.tiles)] {
+                self.widgets.retain(|w| w.kind != kind || on != Some(false));
+            }
+            if self.home_button {
+                self.toolbar.insert(3, "accueil".into());
+            }
+            if self.custom_engine.starts_with("https://") && self.custom_engine.contains("%s") {
+                let url = std::mem::take(&mut self.custom_engine);
+                self.engines.push(Engine {
+                    id: "perso".into(),
+                    name: "Moteur personnalisé".into(),
+                    key: "p".into(),
+                    url,
+                });
+            }
+            let moved = fs::create_dir_all(dir.join("fonds"))
+                .and_then(|()| fs::rename(dir.join("fond"), dir.join("fonds").join("1")));
+            if moved.is_ok() {
+                let name = "Mon fond".into();
+                self.walls = vec![Wall { id: "1".into(), name, video: self.wallpaper_video, ..Wall::default() }];
+                self.wall = "1".into();
+            }
+        }
+        self.look = LOOK;
+    }
+
+    /// Remet une partie des réglages à l'état d'origine. Ce que l'utilisateur a apporté reste.
+    pub fn reset(&mut self, part: &str) {
+        let old = self.clone();
+        let new = Config::default();
+        match part {
+            "apparence" => {
+                *self = Config {
+                    module: new.module,
+                    theme: new.theme,
+                    auto_theme: new.auto_theme,
+                    theme_light: new.theme_light,
+                    theme_dark: new.theme_dark,
+                    side_tabs: new.side_tabs,
+                    bookmarks_bar: new.bookmarks_bar,
+                    toolbar: new.toolbar,
+                    tab_style: new.tab_style,
+                    font: new.font,
+                    font_size: new.font_size,
+                    radius: new.radius,
+                    density: new.density,
+                    border: new.border,
+                    animations: new.animations,
+                    glass_blur: new.glass_blur,
+                    glass_opacity: new.glass_opacity,
+                    css: new.css,
+                    ..old
+                }
+            }
+            "accueil" => {
+                *self = Config {
+                    widgets: new.widgets,
+                    wallpaper: new.wallpaper,
+                    wall_every: new.wall_every,
+                    wall_from: new.wall_from,
+                    wall_motion: new.wall_motion,
+                    wallpaper_dim: new.wallpaper_dim,
+                    wall_blur: new.wall_blur,
+                    wall_light: new.wall_light,
+                    ..old
+                }
+            }
+            "raccourcis" => self.keys.clear(),
+            "vie-privee" => {
+                *self = Config {
+                    block_trackers: new.block_trackers,
+                    block_cookies: new.block_cookies,
+                    https_only: new.https_only,
+                    do_not_track: new.do_not_track,
+                    sites: new.sites,
+                    ..old
+                }
+            }
+            "tout" => {
+                *self = Config {
+                    custom_themes: old.custom_themes,
+                    walls: old.walls,
+                    layouts: old.layouts,
+                    sound_files: old.sound_files,
+                    mixes: old.mixes,
+                    shortcuts: old.shortcuts,
+                    extensions: old.extensions,
+                    welcomed: true,
+                    ..new
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Le fond affiché, s'il existe encore.
+    pub fn current_wall(&self) -> Option<&Wall> {
+        self.walls.iter().find(|w| w.id == self.wall).filter(|_| self.wallpaper)
+    }
+
+    /// Fond suivant dans la sélection choisie ; rien s'il n'y a pas de quoi changer.
+    pub fn next_wall(&self) -> Option<String> {
+        let pool: Vec<&str> = self
+            .walls
+            .iter()
+            .filter(|w| match self.wall_from.as_str() {
+                "tous" => true,
+                "favoris" => w.favorite,
+                album => w.album == album,
+            })
+            .map(|w| w.id.as_str())
+            .collect();
+        let at = pool.iter().position(|id| *id == self.wall).map_or(0, |i| i + 1);
+        pool.get(at % pool.len().max(1)).filter(|id| **id != self.wall).map(ToString::to_string)
     }
 
     /// Thème modifiable : retoucher un thème intégré en crée une copie personnelle.
@@ -256,11 +533,42 @@ pub struct Link {
     pub folder: String,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    pub group: u32,
+    pub space: u32,
+}
+
+/// Groupe d'onglets.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub color: String,
+    pub folded: bool,
+}
+
+/// Espace de travail : un jeu d'onglets affiché à la fois. L'espace 0 existe toujours.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Space {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
-    pub tabs: Vec<Link>,
+    pub tabs: Vec<SavedTab>,
     pub active: usize,
+    pub groups: Vec<Group>,
+    pub spaces: Vec<Space>,
+    pub space: u32,
 }
 
 pub struct Store {
@@ -269,25 +577,47 @@ pub struct Store {
     pub history: HashMap<String, Visit>,
     pub bookmarks: Vec<Link>,
     pub session: Session,
+    pub focus: Focus,
+    pub downloads: Vec<Fetched>,
+}
+
+/// Téléchargement terminé ou échoué, gardé d'une fois sur l'autre.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fetched {
+    pub url: String,
+    pub path: PathBuf,
+    pub size: i64,
+    pub when: u64,
+    pub failed: bool,
 }
 
 impl Store {
     pub fn load(dir: &Path) -> Self {
         let mut config: Config = read(&dir.join("reglages.json"));
         config.custom_themes.retain(Theme::is_valid);
-        if config.look == 0 {
-            config.look = 1;
-            // Apparence d'origine jamais retouchée : elle suit la nouvelle. Sinon, on garde les choix faits.
-            if (config.module.as_str(), config.radius, config.font.as_str()) == ("ferrox", 8, "") {
-                (config.radius, config.font) = (12, "Poppins".into());
-            }
+        let old = config.look < LOOK;
+        config.migrate(dir);
+        if old {
+            // Tout de suite : le fond vient d'être déplacé, une fermeture brutale en perdrait la trace.
+            _ = write(&dir.join("reglages.json"), &config);
         }
+        // Une sauvegarde restaurée peut venir de n'importe où.
+        let number = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+        config.walls.retain(|w| number(&w.id));
+        config.sound_files.retain(|s| number(&s.id));
+        keys::clean(&mut config.keys);
+        modules::clean_toolbar(&mut config.toolbar);
+        widgets::clean(&mut config.widgets);
+        config.layouts.iter_mut().for_each(|l| widgets::clean(&mut l.widgets));
         Self {
             dir: dir.into(),
             config,
             history: read(&dir.join("historique.json")),
             bookmarks: read(&dir.join("favoris.json")),
             session: read(&dir.join("session.json")),
+            focus: read(&dir.join("productivite.json")),
+            downloads: read(&dir.join("telechargements.json")),
         }
     }
 
@@ -296,6 +626,8 @@ impl Store {
         write(&self.dir.join("reglages.json"), &self.config)?;
         write(&self.dir.join("historique.json"), &self.history)?;
         write(&self.dir.join("favoris.json"), &self.bookmarks)?;
+        write(&self.dir.join("productivite.json"), &self.focus)?;
+        write(&self.dir.join("telechargements.json"), &self.downloads)?;
         write(&self.dir.join("session.json"), &self.session)
     }
 
@@ -341,8 +673,13 @@ fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
 
 /// Écriture atomique : une coupure ne laisse jamais un fichier tronqué.
 fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    write_bytes(path, &serde_json::to_vec(value)?)
+}
+
+/// Remplace le fichier d'un coup : une coupure laisse l'ancien intact.
+pub fn write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     let temp = path.with_extension("tmp");
-    fs::write(&temp, serde_json::to_vec(value)?)?;
+    fs::write(&temp, data)?;
     fs::rename(temp, path)
 }
 
@@ -391,10 +728,51 @@ mod tests {
             let config = Store::load(&dir).config;
             (config.radius, config.font, config.look)
         };
-        assert_eq!(load(r#"{"module":"ferrox","radius":8,"font":""}"#), (12, "Poppins".into(), 1));
-        assert_eq!(load(r#"{"module":"ferrox","radius":3,"font":""}"#), (3, String::new(), 1));
-        assert_eq!(load(r#"{"module":"ferrox","radius":8,"font":"","look":1}"#), (8, String::new(), 1));
+        assert_eq!(load(r#"{"module":"ferrox","radius":8,"font":"","look":0}"#), (12, "Poppins".into(), 2));
+        assert_eq!(load(r#"{"module":"ferrox","radius":3,"font":"","look":0}"#), (3, String::new(), 2));
+        assert_eq!(load(r#"{"module":"ferrox","radius":8,"font":"","look":1}"#), (8, String::new(), 2));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_of_0_4_are_kept() {
+        let dir = temp("migration");
+        fs::write(dir.join("fond"), "GIF89a").unwrap();
+        fs::write(
+            dir.join("reglages.json"),
+            r#"{"look":1,"wallpaper":true,"wallpaper_video":true,"wallpaper_version":4,"clock":false,"search":true,
+            "tiles":true,"home_button":true,"engine":"perso","custom_engine":"https://moi.fr/?q=%s"}"#,
+        )
+        .unwrap();
+        let mut store = Store::load(&dir);
+        let config = &store.config;
+        assert!(config.welcomed && config.toolbar.contains(&"accueil".into()));
+        assert_eq!(config.current_wall().map(|w| (w.id.as_str(), w.video)), Some(("1", true)));
+        assert!(dir.join("fonds/1").exists() && !dir.join("fond").exists());
+        assert!(
+            config.widgets.iter().all(|w| w.kind != "horloge") && config.widgets.iter().any(|w| w.kind == "recherche")
+        );
+        assert_eq!(crate::nav::search(config, "x"), "https://moi.fr/?q=x");
+        store.save().unwrap();
+        store = Store::load(&dir);
+        assert_eq!((store.config.walls.len(), store.config.engines.iter().filter(|e| e.id == "perso").count()), (1, 1));
+        assert!(!Store::load(&temp("neuf")).config.welcomed);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn walls_rotate_inside_the_chosen_set() {
+        let wall =
+            |id: &str, favorite, album: &str| Wall { id: id.into(), favorite, album: album.into(), ..Wall::default() };
+        let walls = vec![wall("1", true, ""), wall("2", false, "mer"), wall("3", true, "mer")];
+        let mut config = Config { walls, wall: "1".into(), ..Config::default() };
+        assert_eq!(config.next_wall().as_deref(), Some("2"));
+        config.wall_from = "favoris".into();
+        assert_eq!(config.next_wall().as_deref(), Some("3"));
+        config.wall = "3".into();
+        assert_eq!(config.next_wall().as_deref(), Some("1"));
+        config.wall_from = "inconnue".into();
+        assert_eq!(config.next_wall(), None);
     }
 
     #[test]

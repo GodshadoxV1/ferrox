@@ -37,6 +37,23 @@ pub fn file_mime(path: &Path) -> Option<&'static str> {
     mime(&head)
 }
 
+/// Sons que Chromium lit sans codec breveté.
+pub fn sound_mime(head: &[u8]) -> Option<&'static str> {
+    Some(match head {
+        [b'I', b'D', b'3', ..] | [0xFF, 0xE2..=0xFF, ..] => "audio/mpeg",
+        [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
+        [b'f', b'L', b'a', b'C', ..] => "audio/flac",
+        [b'R', b'I', b'F', b'F', ..] if head.get(8..12) == Some(b"WAVE") => "audio/wav",
+        _ => return None,
+    })
+}
+
+pub fn file_sound_mime(path: &Path) -> Option<&'static str> {
+    let mut head = Vec::new();
+    File::open(path).ok()?.take(16).read_to_end(&mut head).ok()?;
+    sound_mime(&head)
+}
+
 // shortcut: la rotation notée dans le fichier est ignorée, à lire si des vidéos de téléphone arrivent couchées.
 
 /// Image décodée, au format I420.
