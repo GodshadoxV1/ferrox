@@ -1,0 +1,106 @@
+
+/* Modules d'apparence : une classe `mod-…` par module, et `.m-…` pour son aperçu dans les réglages.
+   Les couleurs viennent toujours du thème : tout module accepte n'importe quel thème. */
+
+/* Liquid Glass. Chaque vue a son propre fond : le verre se teinte des halos, pas de la page web dessous. */
+.mod-verre {
+  --verre: light-dark(rgb(255 255 255 / .5), rgb(255 255 255 / .11));
+  --reflet: inset 0 1px 0 rgb(255 255 255 / .42), inset 0 0 0 1px rgb(255 255 255 / .13),
+    inset 0 -9px 14px -11px rgb(255 255 255 / .35), 0 5px 16px rgb(0 0 0 / .16);
+  --halos: radial-gradient(75% 130% at 6% 0%, color-mix(in oklab, var(--accent) 42%, var(--cadre)), transparent 70%),
+    radial-gradient(60% 120% at 92% 8%, color-mix(in oklab, #a75cff 36%, var(--cadre)), transparent 70%),
+    radial-gradient(80% 90% at 55% 115%, color-mix(in oklab, #23c4b0 34%, var(--cadre)), transparent 70%), var(--cadre);
+}
+.mod-verre[data-vue=haut] body, .mod-verre[data-vue=cote] body { background: var(--halos); }
+.mod-verre:is(.page, [data-vue=newtab]:not(.fond)) body { background: var(--halos) fixed; }
+.mod-verre :is(.barre, .favoris, .bandeau) { background: none; }
+.mod-verre :is(.omni, .recherche, .onglet.actif, .choix, .champ, textarea, .btn, .module, .couleurs label, .page nav button.ici, .volets aside button.ici) {
+  background: var(--verre); box-shadow: var(--reflet); color: var(--texte); backdrop-filter: blur(22px) saturate(1.7);
+}
+.mod-verre .onglet.actif .charge { border-color: var(--accent); border-right-color: transparent; }
+.mod-verre .btn.fort { background: color-mix(in srgb, var(--accent) 80%, transparent); color: var(--sur-accent); }
+.mod-verre :is(.omni, .recherche):focus-within { box-shadow: var(--reflet), 0 0 0 2px var(--accent); }
+.mod-verre .module[aria-pressed=true] { box-shadow: var(--reflet), 0 0 0 2px var(--accent); }
+.mod-verre .recherche { height: 58px; border-radius: 29px; }
+.mod-verre[data-vue=pop] body { background: linear-gradient(160deg, color-mix(in oklab, var(--accent) 20%, var(--barre)), var(--barre) 60%); }
+.m-verre { background: radial-gradient(circle at 10% 0, #3f7fb5, transparent 60%), radial-gradient(circle at 95% 20%, #6b43b8, transparent 60%), radial-gradient(circle at 50% 120%, #1c8f86, transparent 60%), var(--c0) !important; }
+.m-verre :is(.o, .b, .c) { background: rgb(255 255 255 / .14) !important; box-shadow: inset 0 1px 0 rgb(255 255 255 / .5), inset 0 0 0 1px rgb(255 255 255 / .15); }
+.m-verre .o { border-radius: var(--r) !important; margin-bottom: 6px; }
+
+/* Linear */
+.mod-linear { --fin: color-mix(in srgb, var(--texte) 9%, transparent); }
+.mod-linear .barre { border-bottom: 1px solid var(--fin); }
+.mod-linear .colonne { border-right: 1px solid var(--fin); }
+.mod-linear :is(.omni, .recherche, .btn, .champ, textarea, .choix, .module, .couleurs label) { box-shadow: inset 0 0 0 1px var(--fin); }
+.mod-linear :is(.omni, .recherche):focus-within, .mod-linear .module[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.mod-linear .onglet { font-weight: 500; }
+.mod-linear.vertical .onglet.actif { background: color-mix(in srgb, var(--texte) 8%, transparent); }
+.mod-linear:is(.page, [data-vue=newtab]:not(.fond)) body { background: radial-gradient(70% 420px at 50% -80px, color-mix(in oklab, var(--accent) 26%, transparent), transparent) no-repeat, var(--barre); }
+.mod-linear :is(h1, #heure) { font-weight: 560; letter-spacing: -.04em; }
+.mod-linear .btn.fort { background: linear-gradient(color-mix(in srgb, var(--accent) 88%, #fff), var(--accent)); }
+.m-linear :is(.o, .c) { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .13); }
+.m-linear .b { background: radial-gradient(circle at 50% -10%, color-mix(in oklab, var(--c4) 40%, transparent), transparent 70%), var(--c1) !important; }
+
+/* Notion */
+.mod-notion .barre { border-bottom: 1px solid var(--trait); }
+.mod-notion .omni:not(:focus-within) { background: none; }
+.mod-notion .omni:not(:focus-within):hover { background: var(--champ); }
+.mod-notion.vertical .onglet.actif { background: color-mix(in srgb, var(--texte) 8%, transparent); font-weight: 600; }
+.mod-notion :is(h1, #heure) { font-family: ui-serif, Georgia, "Times New Roman", serif; font-weight: 600; letter-spacing: -.02em; }
+.mod-notion .recherche { background: var(--barre); box-shadow: 0 0 0 1px var(--trait), 0 4px 14px rgb(0 0 0 / .06); }
+.m-notion .b { box-shadow: -1px 0 rgb(0 0 0 / .1); }
+
+/* Terminal */
+.mod-terminal .barre { border-block: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.mod-terminal :is(.omni, .recherche, .btn, .champ, textarea, .choix, .module, .couleurs label) { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.mod-terminal :is(.omni, .recherche):focus-within, .mod-terminal .module[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent), 0 0 14px color-mix(in srgb, var(--accent) 35%, transparent); }
+.mod-terminal .btn.fort { background: var(--accent); }
+.mod-terminal .recherche svg { display: none; }
+.mod-terminal .recherche::before { content: "$"; color: var(--accent); font-size: 17px; }
+.mod-terminal :is(h1, #heure) { font-weight: 500; letter-spacing: -.05em; color: var(--accent); text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 55%, transparent); }
+.mod-terminal:is(.page, [data-vue=newtab]:not(.fond)) body { background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / .2) 2px 4px) fixed, var(--barre); }
+.m-terminal .b { background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / .35) 2px 4px), var(--c1) !important; }
+.m-terminal .c { background: none !important; box-shadow: inset 0 0 0 1px var(--c4); }
+
+/* Néon */
+.mod-neon { --lueur: 0 0 16px color-mix(in srgb, var(--accent) 55%, transparent); }
+.mod-neon[data-vue=haut] body { background: linear-gradient(90deg, var(--cadre), color-mix(in oklab, var(--accent) 24%, var(--cadre))); }
+.mod-neon .onglet.actif { text-shadow: var(--lueur); }
+.mod-neon :is(.omni, .recherche) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.mod-neon :is(.omni, .recherche):focus-within, .mod-neon .module[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent), var(--lueur); }
+.mod-neon :is(h1, #heure) { font-weight: 700; text-shadow: var(--lueur); }
+.mod-neon .btn.fort { box-shadow: var(--lueur); }
+.mod-neon[data-vue=newtab]:not(.fond) body { background: linear-gradient(var(--cadre), color-mix(in oklab, var(--accent) 34%, var(--cadre)) 62%, var(--cadre) 62.2%); }
+.mod-neon[data-vue=newtab]:not(.fond) body::before {
+  content: ""; position: fixed; inset: 62% -60% -40%; z-index: -1; transform: perspective(300px) rotateX(58deg); transform-origin: top;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 1px, transparent 1px 70px), repeating-linear-gradient(var(--accent) 0 1px, transparent 1px 44px);
+  opacity: .5;
+}
+.m-neon .b { background: linear-gradient(var(--c1), color-mix(in oklab, var(--c4) 45%, var(--c1))) !important; }
+.m-neon .c, .m-neon .a { box-shadow: 0 0 10px var(--c4); }
+
+/* Material */
+.mod-material .onglet.actif { background: color-mix(in srgb, var(--accent) 22%, var(--barre)); color: var(--texte); font-weight: 600; }
+.mod-material .actif .charge { border-color: var(--accent); border-right-color: transparent; }
+.mod-material .ico { width: 36px; height: 36px; border-radius: 50%; }
+.mod-material .barre { border-radius: 22px 22px 0 0; }
+.mod-material .recherche { height: 60px; border-radius: 30px; }
+.mod-material .choix input:checked + span { background: color-mix(in srgb, var(--accent) 24%, var(--barre)); color: var(--texte); font-weight: 600; }
+.mod-material #heure { font-weight: 400; color: var(--accent); }
+.m-material .o { border-radius: var(--r) !important; margin-bottom: 6px; background: color-mix(in srgb, var(--c4) 24%, var(--c1)) !important; }
+
+/* Néo-brutaliste */
+.mod-brut { --trait: var(--texte); }
+.mod-brut .barre { border-top: 2px solid var(--texte); }
+.mod-brut.vertical .barre { border-top: 0; }
+.mod-brut .onglet.actif { border: 2px solid var(--texte); font-weight: 700; }
+.mod-brut .omni { border: 2px solid var(--texte); }
+.mod-brut :is(.recherche, .btn, .champ, textarea, .choix, .module, .couleurs label) { border: 2px solid var(--texte); box-shadow: 4px 4px 0 var(--texte); }
+.mod-brut :is(.btn, .champ, .choix) { box-shadow: 2px 2px 0 var(--texte); }
+.mod-brut .btn:active { translate: 2px 2px; box-shadow: none; }
+.mod-brut .recherche:focus-within { box-shadow: 6px 6px 0 var(--accent); }
+.mod-brut .module[aria-pressed=true] { box-shadow: 6px 6px 0 var(--accent); }
+.mod-brut :is(h1, h2, #heure) { font-weight: 850; letter-spacing: -.04em; }
+.mod-brut[data-vue=newtab]:not(.fond) body { background: var(--cadre); }
+.m-brut :is(.o, .b, .c) { border: 2px solid var(--c3); }
+.m-brut .a { background: var(--c4) !important; box-shadow: 2px 2px 0 var(--c3); }

@@ -1,0 +1,779 @@
+//! Rappels de CEF. Ils ne touchent jamais à l'état : ils le décrivent par des événements
+//! ([`Ev`]) que la boucle de `app` traite un par un, sans réentrance possible.
+
+use crate::{
+    app::{Ev, FIRST_TAB, SIDE, SIDE_W, TOP, TOP_H, emit, pump},
+    scheme::{CONFIG, text},
+    store::{downloads_dir, unique_path},
+    view::{DlState, Download, MAC, PAGES},
+};
+use cef::{rc::*, *};
+use std::{
+    collections::HashMap,
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
+    },
+};
+
+pub static NEXT_ID: AtomicU32 = AtomicU32::new(FIRST_TAB);
+/// Navigateurs vivants : l'application ne quitte qu'une fois tous détruits.
+static LIVE: AtomicI32 = AtomicI32::new(0);
+pub static QUITTING: AtomicBool = AtomicBool::new(false);
+pub static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// Fenêtre surgissante en cours de création : onglet d'origine → (nouvel onglet, arrière-plan).
+static POPUPS: LazyLock<Mutex<HashMap<u32, (u32, bool)>>> = LazyLock::new(Mutex::default);
+
+/// Navigateur CEF → onglet. Une fenêtre surgissante partage le `Client` de son ouvreur : l'identifiant
+/// porté par le client ne suffit donc pas.
+static OWNERS: LazyLock<Mutex<HashMap<i32, u32>>> = LazyLock::new(Mutex::default);
+
+fn owner(client: u32, browser: Option<&mut Browser>) -> u32 {
+    let owners = OWNERS.lock().expect("navigateurs");
+    browser.and_then(|b| owners.get(&b.identifier()).copied()).unwrap_or(client)
+}
+
+fn string(value: Option<&CefString>) -> String {
+    value.map(CefString::to_string).unwrap_or_default()
+}
+
+fn is_main(frame: Option<&mut Frame>) -> bool {
+    frame.is_some_and(|f| f.is_main() != 0)
+}
+
+wrap_client! {
+    pub struct TabClient { id: u32 }
+
+    impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(Menus::new(self.id)) }
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(Displays::new(self.id)) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(Downloads::new()) }
+        fn drag_handler(&self) -> Option<DragHandler> { Some(Drags::new(self.id)) }
+        fn find_handler(&self) -> Option<FindHandler> { Some(Finds::new()) }
+        fn focus_handler(&self) -> Option<FocusHandler> { Some(Focuses::new(self.id)) }
+        fn permission_handler(&self) -> Option<PermissionHandler> { Some(Permissions::new(self.id)) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(Keys::new()) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lives::new(self.id)) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(Loads::new(self.id)) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(Requests::new(self.id)) }
+    }
+}
+
+wrap_display_handler! {
+    struct Displays { id: u32 }
+
+    impl DisplayHandler {
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            if is_main(frame) {
+                emit(Ev::Address(owner(self.id, browser), string(url)));
+            }
+        }
+
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            emit(Ev::Title(owner(self.id, browser), string(title)));
+        }
+
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let first = icon_urls.and_then(|list| std::mem::take(list).into_iter().next());
+            emit(Ev::Icon(owner(self.id, browser), first.unwrap_or_default()));
+        }
+
+        fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
+            emit(Ev::Fullscreen(fullscreen != 0));
+        }
+
+        fn on_media_access_change(&self, browser: Option<&mut Browser>, video: i32, audio: i32) {
+            emit(Ev::Capture(owner(self.id, browser), video != 0 || audio != 0));
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct Loads { id: u32 }
+
+    impl LoadHandler {
+        fn on_loading_state_change(&self, browser: Option<&mut Browser>, loading: i32, back: i32, forward: i32) {
+            emit(Ev::Loading(owner(self.id, browser), loading != 0, back != 0, forward != 0));
+        }
+
+        fn on_load_error(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            let aborted = Errorcode::from(sys::cef_errorcode_t::ERR_ABORTED);
+            if is_main(frame) && error_code != aborted {
+                emit(Ev::Failed(owner(self.id, browser), string(failed_url), string(error_text)));
+            }
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct Lives { id: u32 }
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            _target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            // Sans geste de l'utilisateur, c'est une publicité : bloquée.
+            let opener = owner(self.id, browser);
+            if user_gesture == 0 || opener < FIRST_TAB {
+                return 1;
+            }
+            // Le lien `window.opener` est conservé : les connexions « via Google » en dépendent.
+            let id = NEXT_ID.fetch_add(1, Relaxed);
+            let background = target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+            POPUPS.lock().expect("surgissantes").insert(opener, (id, background));
+            0
+        }
+
+        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+            LIVE.fetch_add(1, Relaxed);
+        }
+
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            let id = owner(self.id, browser);
+            if id < FIRST_TAB {
+                return 0;
+            }
+            // 1 : CEF ne doit pas fermer la fenêtre entière, l'application retire l'onglet elle-même.
+            emit(Ev::Closing(id));
+            1
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                OWNERS.lock().expect("navigateurs").remove(&browser.identifier());
+            }
+            if LIVE.fetch_sub(1, Relaxed) == 1 && QUITTING.load(Relaxed) {
+                quit_message_loop();
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct Requests { id: u32 }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            // Déposer un lien sur la barre d'outils ne doit pas la remplacer par un site.
+            let url = request.map(|r| text(&r.url())).unwrap_or_default();
+            i32::from(self.id < FIRST_TAB && !url.starts_with("ferrox://"))
+        }
+
+        fn on_open_urlfrom_tab(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+        ) -> i32 {
+            let background = target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+            emit(Ev::Open(owner(self.id, browser), string(target_url), background));
+            1
+        }
+
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            is_navigation: i32,
+            _is_download: i32,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            let url = text(&request?.url());
+            let external = url.starts_with("mailto:") || url.starts_with("tel:");
+            (is_navigation != 0 && external).then(External::new)
+        }
+
+        fn auth_credentials(
+            &self,
+            browser: Option<&mut Browser>,
+            _origin_url: Option<&CefString>,
+            _is_proxy: i32,
+            host: Option<&CefString>,
+            _port: i32,
+            _realm: Option<&CefString>,
+            _scheme: Option<&CefString>,
+            callback: Option<&mut AuthCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+
+            emit(Ev::Auth(owner(self.id, browser), string(host), callback.clone()));
+            1
+        }
+
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: i32,
+            _error_string: Option<&CefString>,
+        ) {
+            emit(Ev::Crashed(owner(self.id, browser)));
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct External;
+
+    impl ResourceRequestHandler {
+        fn on_protocol_execution(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            allow_os_execution: Option<&mut i32>,
+        ) {
+            if let Some(allow) = allow_os_execution {
+                *allow = 1;
+            }
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct Downloads;
+
+    impl DownloadHandler {
+        // La crate `cef` répond 0 par défaut là où CEF répond oui en C++ (idem `can_*` de la fenêtre).
+        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> i32 {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+            let path = unique_path(&downloads_dir(), &string(suggested_name));
+            let ask = CONFIG.read().expect("réglages").ask_download;
+            callback.cont(Some(&path.to_string_lossy().as_ref().into()), ask.into());
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = item else { return };
+            let path = text(&item.full_path());
+            let state = if item.is_complete() != 0 {
+                DlState::Done
+            } else if item.is_canceled() != 0 || item.is_interrupted() != 0 {
+                DlState::Failed
+            } else {
+                DlState::Running
+            };
+            if path.is_empty() && state == DlState::Running {
+                return; // emplacement pas encore choisi
+            }
+            let download = Download {
+                id: item.id(),
+                path: path.into(),
+                percent: item.percent_complete(),
+                received: item.received_bytes(),
+                total: item.total_bytes(),
+                state,
+            };
+            emit(Ev::Download(download, callback.cloned()));
+        }
+    }
+}
+
+fn wants(bits: u32, names: &[(u32, &str)]) -> String {
+    let list: Vec<&str> = names.iter().filter(|(bit, _)| bits & bit != 0).map(|(_, name)| *name).collect();
+    if list.is_empty() { "un accès particulier".into() } else { list.join(", ") }
+}
+
+wrap_permission_handler! {
+    struct Permissions { id: u32 }
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+            let names = [(1, "votre micro"), (2, "votre caméra"), (4, "le son de l’ordinateur"), (8, "voir votre écran")];
+            let text = wants(requested_permissions, &names);
+            emit(Ev::Media(owner(self.id, browser), string(requesting_origin), text, requested_permissions, callback.clone()));
+            1
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            browser: Option<&mut Browser>,
+            prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            use sys::cef_permission_request_types_t as p;
+            let Some(callback) = callback else { return 0 };
+            let names = [
+                (p::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32, "votre caméra"),
+                (p::CEF_PERMISSION_TYPE_MIC_STREAM as u32, "votre micro"),
+                (p::CEF_PERMISSION_TYPE_GEOLOCATION as u32, "votre position"),
+                (p::CEF_PERMISSION_TYPE_NOTIFICATIONS as u32, "envoyer des notifications"),
+                (p::CEF_PERMISSION_TYPE_CLIPBOARD as u32, "lire le presse-papiers"),
+                (p::CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS as u32, "télécharger plusieurs fichiers"),
+                (p::CEF_PERMISSION_TYPE_LOCAL_NETWORK as u32, "les appareils de votre réseau local"),
+                (p::CEF_PERMISSION_TYPE_LOOPBACK_NETWORK as u32, "les services de cet ordinateur"),
+                (p::CEF_PERMISSION_TYPE_FILE_SYSTEM_ACCESS as u32, "modifier des fichiers"),
+                (p::CEF_PERMISSION_TYPE_STORAGE_ACCESS as u32, "ses cookies sur ce site"),
+                (p::CEF_PERMISSION_TYPE_LOCAL_FONTS as u32, "la liste de vos polices"),
+                (p::CEF_PERMISSION_TYPE_MIDI_SYSEX as u32, "vos appareils MIDI"),
+                (p::CEF_PERMISSION_TYPE_POINTER_LOCK as u32, "capturer la souris"),
+                (p::CEF_PERMISSION_TYPE_KEYBOARD_LOCK as u32, "capturer le clavier"),
+            ];
+            let text = wants(requested_permissions, &names);
+            emit(Ev::Permission(owner(self.id, browser), prompt_id, string(requesting_origin), text, callback.clone()));
+            1
+        }
+
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+            emit(Ev::PermissionGone(prompt_id));
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct Finds;
+
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            _identifier: i32,
+            count: i32,
+            _selection: Option<&Rect>,
+            active: i32,
+            _final_update: i32,
+        ) {
+            emit(Ev::Found(active, count));
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct Focuses { id: u32 }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, browser: Option<&mut Browser>) {
+            emit(Ev::Focused(owner(self.id, browser)));
+        }
+    }
+}
+
+wrap_drag_handler! {
+    struct Drags { id: u32 }
+
+    impl DragHandler {
+        fn on_draggable_regions_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            regions: Option<&[DraggableRegion]>,
+        ) {
+            if self.id == TOP {
+                emit(Ev::DragRegions(regions.map(<[_]>::to_vec).unwrap_or_default()));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- clavier
+
+#[cfg(target_os = "linux")]
+type OsEvent<'a> = Option<&'a mut sys::XEvent>;
+#[cfg(target_os = "windows")]
+type OsEvent<'a> = Option<&'a mut sys::MSG>;
+#[cfg(target_os = "macos")]
+type OsEvent<'a> = *mut u8;
+
+wrap_keyboard_handler! {
+    struct Keys;
+
+    impl KeyboardHandler {
+        /// Avant la page : uniquement les raccourcis qu'un site ne doit pas pouvoir confisquer.
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: OsEvent<'_>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            handle(event, true)
+        }
+
+        /// Après la page : Ctrl+F, Ctrl+P… restent utilisables par les applications web.
+        fn on_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: OsEvent<'_>,
+        ) -> i32 {
+            handle(event, false)
+        }
+    }
+}
+
+fn handle(event: Option<&KeyEvent>, reserved: bool) -> i32 {
+    let Some(event) = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN) else { return 0 };
+    if reserved && event.windows_key_code == 0x1B && FULLSCREEN.load(Relaxed) {
+        emit(Ev::Act("quitter-plein-ecran"));
+        return 1;
+    }
+    match shortcut(event.windows_key_code, event.modifiers) {
+        Some((action, first)) if first == reserved => {
+            emit(Ev::Act(action));
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Action associée à une touche, et si elle passe avant la page.
+fn shortcut(key: i32, modifiers: u32) -> Option<(&'static str, bool)> {
+    let down = |bit: u32| modifiers & (1 << bit) != 0;
+    let (shift, ctrl, alt) = (down(1), down(2), down(3));
+    let main = if MAC { down(7) } else { ctrl };
+    // AltGr arrive comme Ctrl+Alt sous Windows : ne jamais y voir un raccourci.
+    let action = match (key, main && !alt, shift) {
+        (0x54, true, false) => ("nouveau", true),
+        (0x54, true, true) => ("rouvrir", true),
+        (0x4E, true, false) => ("nouveau", true),
+        (0x4E, true, true) => ("prive", true),
+        (0x57, true, _) => ("fermer-actif", true),
+        (0x51, true, _) => ("quitter", true),
+        (0x4C, true, false) => ("adresse", true),
+        (0x52, true, false) => ("recharger", false),
+        (0x52, true, true) => ("recharger-fort", false),
+        (0x46, true, false) => ("bande-trouver", false),
+        (0x47, true, false) => ("trouver-apres", false),
+        (0x47, true, true) => ("trouver-avant", false),
+        (0x50, true, false) => ("imprimer", false),
+        (0x44, true, false) => ("favori", false),
+        (0x48, true, false) if !MAC => ("page:history", false),
+        (0x59, true, false) if MAC => ("page:history", false),
+        (0x4F, true, true) => ("page:bookmarks", false),
+        (0x4A, true, false) => ("page:downloads", false),
+        (0xBC, true, _) => ("page:settings", false),
+        (0x55, true, false) => ("source", false),
+        (0x49, true, true) => ("outils-dev", false),
+        (0xBB | 0x6B, true, _) => ("zoom-plus", false),
+        (0xBD | 0x6D, true, _) => ("zoom-moins", false),
+        (0x30 | 0x60, true, false) => ("zoom-zero", false),
+        (0xDB, true, false) if MAC => ("precedent", false),
+        (0xDD, true, false) if MAC => ("suivant", false),
+        (n @ 0x31..=0x39, true, false) => (NUMBERS[(n - 0x31) as usize], false),
+        (0x09, _, back) if ctrl && !alt => (if back { "onglet-avant" } else { "onglet-apres" }, true),
+        (0x21, _, false) if ctrl => ("onglet-avant", true),
+        (0x22, _, false) if ctrl => ("onglet-apres", true),
+        (0x25, false, false) if alt && !ctrl && !MAC => ("precedent", false),
+        (0x27, false, false) if alt && !ctrl && !MAC => ("suivant", false),
+        (0x49, false, _) if alt && down(7) && MAC => ("outils-dev", false),
+        (0x74, _, _) => ("recharger", false),
+        (0x75, _, _) => ("adresse", false),
+        (0x72, _, back) => (if back { "trouver-avant" } else { "trouver-apres" }, false),
+        (0x7A, _, _) => ("plein-ecran", false),
+        (0x7B, _, _) => ("outils-dev", false),
+        _ => return None,
+    };
+    Some(action)
+}
+
+pub const NUMBERS: [&str; 9] = ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"];
+
+// ---------------------------------------------------------------- menu contextuel
+
+const M_LINK_TAB: i32 = 26_500;
+const M_LINK_COPY: i32 = 26_501;
+const M_IMAGE_TAB: i32 = 26_502;
+const M_IMAGE_SAVE: i32 = 26_503;
+const M_SEARCH: i32 = 26_504;
+const M_INSPECT: i32 = 26_505;
+
+wrap_context_menu_handler! {
+    struct Menus { id: u32 }
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            let (Some(params), Some(model)) = (params, model) else { return };
+            if self.id < FIRST_TAB {
+                if params.is_editable() == 0 {
+                    model.clear();
+                }
+                return;
+            }
+            let mut items: Vec<(i32, String)> = Vec::new();
+            if !text(&params.link_url()).is_empty() {
+                items.push((M_LINK_TAB, "Ouvrir le lien dans un nouvel onglet".into()));
+                items.push((M_LINK_COPY, "Copier l’adresse du lien".into()));
+            }
+            if params.has_image_contents() != 0 {
+                items.push((M_IMAGE_TAB, "Ouvrir l’image dans un nouvel onglet".into()));
+                items.push((M_IMAGE_SAVE, "Enregistrer l’image".into()));
+            }
+            let selected = text(&params.selection_text());
+            if !selected.trim().is_empty() {
+                let mut short: String = selected.trim().chars().take(30).collect();
+                if short.len() < selected.trim().len() {
+                    short.push('…');
+                }
+                items.push((M_SEARCH, format!("Rechercher « {} »", short.replace('&', "&&"))));
+            }
+            let count = items.len();
+            for (index, (id, label)) in items.into_iter().enumerate() {
+                model.insert_item_at(index, id, Some(&label.as_str().into()));
+            }
+            if count > 0 && model.count() > count {
+                model.insert_separator_at(count);
+            }
+            model.add_separator();
+            model.add_item(M_INSPECT, Some(&"Inspecter".into()));
+        }
+
+        fn on_context_menu_command(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            command_id: i32,
+            _event_flags: EventFlags,
+        ) -> i32 {
+            let (Some(params), Some(browser)) = (params, browser) else { return 0 };
+            let Some(host) = browser.host() else { return 0 };
+            let id = owner(self.id, Some(browser));
+            match command_id {
+                M_LINK_TAB => emit(Ev::Open(id, text(&params.link_url()), true)),
+                M_LINK_COPY => emit(Ev::Copy(text(&params.unfiltered_link_url()))),
+                M_IMAGE_TAB => emit(Ev::Open(id, text(&params.source_url()), true)),
+                M_IMAGE_SAVE => host.start_download(Some(&CefString::from(&params.source_url()))),
+                M_SEARCH => emit(Ev::Search(id, text(&params.selection_text()))),
+                M_INSPECT => {
+                    let at = Point { x: params.xcoord(), y: params.ycoord() };
+                    host.show_dev_tools(None, None, None, Some(&at));
+                }
+                _ => return 0,
+            }
+            1
+        }
+    }
+}
+
+// ---------------------------------------------------------------- vues
+
+wrap_browser_view_delegate! {
+    pub struct TabView { id: u32 }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            // Une dimension nulle ferait ignorer l'autre ; l'étirement vient de la mise en page.
+            match self.id {
+                TOP => Size { width: 1, height: TOP_H.load(Relaxed) },
+                SIDE => Size { width: SIDE_W, height: 1 },
+                _ => Size::default(),
+            }
+        }
+    }
+
+    impl BrowserViewDelegate {
+        fn on_browser_created(&self, _view: Option<&mut BrowserView>, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                OWNERS.lock().expect("navigateurs").insert(browser.identifier(), self.id);
+                emit(Ev::Created(self.id, browser.clone()));
+            }
+        }
+
+        fn delegate_for_popup_browser_view(
+            &self,
+            _view: Option<&mut BrowserView>,
+            _settings: Option<&BrowserSettings>,
+            _client: Option<&mut Client>,
+            is_devtools: i32,
+        ) -> Option<BrowserViewDelegate> {
+            if is_devtools != 0 {
+                return Some(TabView::new(0));
+            }
+            let id = POPUPS.lock().expect("surgissantes").get(&self.id)?.0;
+            Some(TabView::new(id))
+        }
+
+        fn on_popup_browser_view_created(
+            &self,
+            _view: Option<&mut BrowserView>,
+            popup: Option<&mut BrowserView>,
+            is_devtools: i32,
+        ) -> i32 {
+            // À rattacher tout de suite : sans référence CEF détruit le navigateur en cours de création,
+            // et hors de la fenêtre sa page ne démarre jamais.
+            if let (0, Some(popup)) = (is_devtools, popup)
+                && let Some((id, background)) = POPUPS.lock().expect("surgissantes").remove(&self.id)
+            {
+                emit(Ev::Popup(self.id, id, background, popup.clone()));
+                pump();
+            }
+            i32::from(is_devtools == 0)
+        }
+
+        fn browser_runtime_style(&self) -> RuntimeStyle {
+            RuntimeStyle::ALLOY
+        }
+    }
+}
+
+wrap_window_delegate! {
+    pub struct MainWindow { frameless: bool }
+
+    impl ViewDelegate {
+        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 520, height: 380 }
+        }
+
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1280, height: 820 }
+        }
+    }
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            if let Some(window) = window {
+                emit(Ev::Window(window.clone()));
+            }
+        }
+
+        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
+            QUITTING.store(true, Relaxed);
+            if LIVE.load(Relaxed) == 0 {
+                quit_message_loop();
+            }
+        }
+
+        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
+            emit(Ev::Resized);
+        }
+
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            if QUITTING.load(Relaxed) {
+                return 1;
+            }
+            // Laisse aux pages la possibilité de demander confirmation avant de tout fermer.
+            emit(Ev::Act("quitter"));
+            0
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 {
+            self.frameless.into()
+        }
+
+        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn titlebar_height(&self, _window: Option<&mut Window>, height: Option<&mut f32>) -> i32 {
+            match height {
+                Some(height) if self.frameless && MAC => {
+                    *height = 42.0;
+                    1
+                }
+                _ => 0,
+            }
+        }
+
+        fn window_runtime_style(&self) -> RuntimeStyle {
+            RuntimeStyle::ALLOY
+        }
+    }
+}
+
+/// Une page interne connue ? Les autres hôtes `ferrox://` sont réservés à l'interface.
+pub fn is_page(name: &str) -> bool {
+    PAGES.iter().any(|p| p.0 == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts() {
+        const CTRL: u32 = 1 << 2;
+        const ALT: u32 = 1 << 3;
+        const SHIFT: u32 = 1 << 1;
+        if !MAC {
+            assert_eq!(shortcut(0x54, CTRL), Some(("nouveau", true)));
+            assert_eq!(shortcut(0x46, CTRL), Some(("bande-trouver", false)));
+            assert_eq!(shortcut(0x33, CTRL), Some(("n3", false)));
+            // AltGr+3 (« # » en AZERTY) reste une frappe normale.
+            assert_eq!(shortcut(0x33, CTRL | ALT), None);
+            assert_eq!(shortcut(0x25, ALT), Some(("precedent", false)));
+        }
+        assert_eq!(shortcut(0x09, CTRL | SHIFT), Some(("onglet-avant", true)));
+        assert_eq!(shortcut(0x54, 0), None);
+    }
+}

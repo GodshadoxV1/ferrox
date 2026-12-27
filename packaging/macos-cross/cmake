@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Remplace CMake pendant la compilation croisée : de l'enrobage C++ de CEF, la crate `cef` n'utilise
+# que libcef_dll_dylib.cc, qui charge le moteur au démarrage.
+set -euo pipefail
+[ "${1:-}" = --build ] || exit 0
+out=$OUT_DIR/build/libcef_dll_wrapper; mkdir -p "$out"
+python3 -m ziglang c++ -target "${TARGET%%-*}-macos.12.0" -c -O2 -std=c++20 -fno-exceptions -fno-rtti -fvisibility=hidden \
+  -DWRAPPING_CEF_SHARED -I "$CEF_PATH" "$CEF_PATH/libcef_dll/wrapper/libcef_dll_dylib.cc" -o "$out/dylib.o"
+rm -f "$out/libcef_dll_wrapper.a"; "${AR_DARWIN:-llvm-ar}" --format=darwin rcs "$out/libcef_dll_wrapper.a" "$out/dylib.o"
